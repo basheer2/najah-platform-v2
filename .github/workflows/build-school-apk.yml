@@ -51,7 +51,7 @@ jobs:
         run: |
           SAFE_SLUG=$(echo "$SCHOOL_SLUG" | tr -cd 'a-zA-Z0-9')
           if [ -z "$SAFE_SLUG" ]; then SAFE_SLUG="school"; fi
-          TARGET_URL="https://ai.studio{SCHOOL_SLUG}"
+          TARGET_URL="https://schools1.ai.studio/?school=alnoor"
 
           mkdir -p dist
           cat << EOF > dist/index.html
