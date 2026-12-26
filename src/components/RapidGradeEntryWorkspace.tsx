@@ -18,10 +18,20 @@ import { apiFetch, ApiError } from '../api/client';
 import { useLocale } from '../contexts/LocaleContext';
 import type {
   AcademicSemester,
+  AttendanceLogEntry,
+  ContinuousAssessmentWeights,
+  DailyDiaryEntry,
+  HomeworkItem,
+  HomeworkSubmission,
   StudentEvaluation,
   StudentRecord,
   SubjectCatalogItem,
 } from '../types';
+import {
+  DEFAULT_CONTINUOUS_ASSESSMENT_WEIGHTS,
+  computeAutomatedContinuousAssessment,
+  normalizeAssessmentWeights,
+} from '../utils/schoolOperationsV2';
 import { emitSaveFeedback } from '../utils/feedbackBus';
 import { evaluateSubject, getAppreciation, getAppreciationEn } from '../utils/grading';
 import {
@@ -59,6 +69,12 @@ interface RapidGradeEntryWorkspaceProps {
   }) => void;
   onNotice: (msg: string) => void;
   onAuthError?: (status: number, message: string) => void;
+  attendanceLogs?: AttendanceLogEntry[];
+  dailyDiaryEntries?: DailyDiaryEntry[];
+  homeworks?: HomeworkItem[];
+  homeworkSubmissions?: HomeworkSubmission[];
+  assessmentWeights?: ContinuousAssessmentWeights | null;
+  onWeightsSaved?: (weights: ContinuousAssessmentWeights) => void;
 }
 
 interface CellDraft {
@@ -91,9 +107,20 @@ export const RapidGradeEntryWorkspace: React.FC<RapidGradeEntryWorkspaceProps> =
   onDataUpdated,
   onNotice,
   onAuthError,
+  attendanceLogs = [],
+  dailyDiaryEntries = [],
+  homeworks = [],
+  homeworkSubmissions = [],
+  assessmentWeights: incomingWeights,
+  onWeightsSaved,
 }) => {
   const { isEn } = useLocale();
   const [entryMode, setEntryMode] = useState<EntryMode>('grid');
+  const [autoPanelOpen, setAutoPanelOpen] = useState(false);
+  const [weightsDraft, setWeightsDraft] = useState<ContinuousAssessmentWeights>(() =>
+    normalizeAssessmentWeights(incomingWeights)
+  );
+  const [savingWeights, setSavingWeights] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, CellDraft>>({});
   const [dirtyKeys, setDirtyKeys] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -769,6 +796,273 @@ export const RapidGradeEntryWorkspace: React.FC<RapidGradeEntryWorkspaceProps> =
             </span>
           )}
         </div>
+
+        {/* 100% Automated 4-Source Continuous Assessment Engine */}
+        <div className="pt-2 border-t border-light-outline-variant/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAutoPanelOpen((v) => !v)}
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border font-label text-label-sm cursor-pointer transition-colors ${
+                autoPanelOpen
+                  ? 'bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              }`}
+            >
+              <ListChecks className="w-4 h-4 shrink-0" />
+              <span>
+                {autoPanelOpen
+                  ? 'إخفاء محرك المحصلة التلقائية (20 درجة)'
+                  : 'محرك المحصلة التلقائية الذكي من 4 مصادر (20 درجة)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={!canMutateScores || students.length === 0}
+              onClick={() => {
+                let updatedCount = 0;
+                for (const st of students) {
+                  const subjObj = st.subjects.find((s) => s.id === activeSubject.id);
+                  const res = computeAutomatedContinuousAssessment({
+                    student: st,
+                    subjectId: activeSubject.id,
+                    semester,
+                    assessmentBreakdown: isTerm1 ? subjObj?.term1Assessment : subjObj?.term2Assessment,
+                    fallbackCourseworkOutOf20: isTerm1
+                      ? subjObj?.term1Coursework ?? 0
+                      : subjObj?.term2Coursework ?? 0,
+                    homeworks,
+                    homeworkSubmissions,
+                    attendanceLogs,
+                    diaryEntries: dailyDiaryEntries,
+                    weights: weightsDraft,
+                  });
+                  setCellValue(st.seatNumber, activeSubject.id, 'coursework', String(res.netOutOf20));
+                  updatedCount += 1;
+                }
+                setAutoPanelOpen(true);
+                onNotice(
+                  `تم تحديث واحتساب صافي المحصلة التلقائية لمادة (${activeSubject.name}) لعدد ${updatedCount} طالب — اضغط "حفظ الدرجات" لاعتمادها في الكشف.`
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-light-primary text-light-on-primary hover:bg-light-secondary font-label text-label-sm cursor-pointer disabled:opacity-50"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>تحديث واحتساب المحصلة الآن</span>
+            </button>
+          </div>
+          <span className="font-body text-body-sm text-emerald-800">
+            الأوزان: شهري ({weightsDraft.monthlyExamsWeight}) + واجبات ({weightsDraft.homeworkWeight}) + حضور ({weightsDraft.attendanceWeight}) + سلوك ({weightsDraft.behaviorWeight}) = <strong>20</strong>
+          </span>
+        </div>
+
+        {autoPanelOpen && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-3 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-emerald-950">
+                <span>المادة النشطة:</span>
+                <select
+                  value={activeSubject.id}
+                  onChange={(e) => onSelectSubjectId(e.target.value)}
+                  className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-900"
+                >
+                  {subjectOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {/* Configurable School Weights */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-emerald-950">
+                <label className="inline-flex items-center gap-1 bg-white rounded-md border border-emerald-200 px-2 py-1">
+                  <span>شهري</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.5"
+                    value={weightsDraft.monthlyExamsWeight}
+                    onChange={(e) =>
+                      setWeightsDraft((p) => ({
+                        ...p,
+                        monthlyExamsWeight: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-11 text-center font-black tabular-nums border-b border-emerald-300 focus:outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 bg-white rounded-md border border-emerald-200 px-2 py-1">
+                  <span>واجبات</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.5"
+                    value={weightsDraft.homeworkWeight}
+                    onChange={(e) =>
+                      setWeightsDraft((p) => ({
+                        ...p,
+                        homeworkWeight: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-11 text-center font-black tabular-nums border-b border-emerald-300 focus:outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 bg-white rounded-md border border-emerald-200 px-2 py-1">
+                  <span>حضور</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.5"
+                    value={weightsDraft.attendanceWeight}
+                    onChange={(e) =>
+                      setWeightsDraft((p) => ({
+                        ...p,
+                        attendanceWeight: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-11 text-center font-black tabular-nums border-b border-emerald-300 focus:outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 bg-white rounded-md border border-emerald-200 px-2 py-1">
+                  <span>سلوك</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.5"
+                    value={weightsDraft.behaviorWeight}
+                    onChange={(e) =>
+                      setWeightsDraft((p) => ({
+                        ...p,
+                        behaviorWeight: Math.max(0, Math.min(20, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-11 text-center font-black tabular-nums border-b border-emerald-300 focus:outline-none"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={savingWeights}
+                  onClick={() => {
+                    setSavingWeights(true);
+                    void apiFetch<{ continuousAssessmentWeights: ContinuousAssessmentWeights }>(
+                      '/api/principal/assessment-weights',
+                      { method: 'PATCH', body: JSON.stringify({ weights: weightsDraft }) },
+                      token
+                    )
+                      .then((res) => {
+                        setWeightsDraft(res.continuousAssessmentWeights);
+                        onWeightsSaved?.(res.continuousAssessmentWeights);
+                        onNotice('تم حفظ أوزان المحصلة التلقائية للمدرسة بنجاح.');
+                      })
+                      .catch((err: unknown) => {
+                        onNotice(err instanceof Error ? err.message : 'تعذر حفظ أوزان المحصلة.');
+                      })
+                      .finally(() => setSavingWeights(false));
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-emerald-700 text-white hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                >
+                  {savingWeights ? '...' : 'حفظ الأوزان'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeightsDraft({ ...DEFAULT_CONTINUOUS_ASSESSMENT_WEIGHTS })}
+                  className="px-2 py-1 rounded-md border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50 cursor-pointer"
+                >
+                  افتراضي (10/4/3/3)
+                </button>
+              </div>
+            </div>
+
+            <table className="w-full min-w-[760px] text-right text-xs">
+              <thead>
+                <tr className="border-b border-emerald-200 text-emerald-900 font-bold">
+                  <th className="px-2 py-2">الطالب</th>
+                  <th className="px-2 py-2">الاختبارات الشهرية ({weightsDraft.monthlyExamsWeight})</th>
+                  <th className="px-2 py-2">الواجبات ({weightsDraft.homeworkWeight})</th>
+                  <th className="px-2 py-2">الحضور ({weightsDraft.attendanceWeight})</th>
+                  <th className="px-2 py-2">السلوك والمشاركة ({weightsDraft.behaviorWeight})</th>
+                  <th className="px-2 py-2">التفصيل المباشر وصافي المحصلة (20)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-emerald-100">
+                {students.map((st) => {
+                  const subjObj = st.subjects.find((s) => s.id === activeSubject.id);
+                  const auto = computeAutomatedContinuousAssessment({
+                    student: st,
+                    subjectId: activeSubject.id,
+                    semester,
+                    assessmentBreakdown: isTerm1 ? subjObj?.term1Assessment : subjObj?.term2Assessment,
+                    fallbackCourseworkOutOf20: isTerm1
+                      ? subjObj?.term1Coursework ?? 0
+                      : subjObj?.term2Coursework ?? 0,
+                    homeworks,
+                    homeworkSubmissions,
+                    attendanceLogs,
+                    diaryEntries: dailyDiaryEntries,
+                    weights: weightsDraft,
+                  });
+                  return (
+                    <tr key={st.seatNumber} className="bg-white/85">
+                      <td className="px-2 py-2">
+                        <div className="font-bold text-slate-900">{st.name}</div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">{st.seatNumber}</div>
+                      </td>
+                      <td className="px-2 py-2 font-bold tabular-nums text-slate-800">
+                        {auto.monthlyExamsScore} / {auto.weights.monthlyExamsWeight}
+                        <div className="text-[10px] font-normal text-slate-500">
+                          متوسط شهري: {auto.sources.monthlyExamAverageOutOf20}/20
+                        </div>
+                      </td>
+                      <td className="px-2 py-2 font-bold tabular-nums text-slate-800">
+                        {auto.homeworkScore} / {auto.weights.homeworkWeight}
+                        <div className="text-[10px] font-normal text-slate-500">
+                          إلكتروني: {auto.sources.onlineHomeworkCount} · دفتر: +{auto.sources.diaryHomeworkDone}/-{auto.sources.diaryHomeworkMissed}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2 font-bold tabular-nums text-slate-800">
+                        {auto.attendanceScore} / {auto.weights.attendanceWeight}
+                        <div className="text-[10px] font-normal text-slate-500">
+                          حاضر {auto.sources.presentCount} · متأخر {auto.sources.lateCount} · غائب {auto.sources.absentCount}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2 font-bold tabular-nums text-slate-800">
+                        {auto.behaviorScore} / {auto.weights.behaviorWeight}
+                        <div className="text-[10px] font-normal text-slate-500">
+                          تميز: {auto.sources.meritPoints} نقطة · ملاحظات: {auto.sources.negativeDiaryCount}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2">
+                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-950">
+                          <span>{auto.breakdownLabelAr}</span>
+                          <button
+                            type="button"
+                            disabled={!canMutateScores}
+                            onClick={() =>
+                              setCellValue(
+                                st.seatNumber,
+                                activeSubject.id,
+                                'coursework',
+                                String(auto.netOutOf20)
+                              )
+                            }
+                            className="mr-1 px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                          >
+                            مزامنة
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* SPREADSHEET GRID MODE (All Subjects) */}

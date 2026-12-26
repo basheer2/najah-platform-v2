@@ -690,7 +690,16 @@ export const PublicResultLookupSection: React.FC<PublicResultLookupSectionProps>
                   </div>
                 </div>
 
-                {(() => {
+                {evaluation.subjects.length === 0 ? (
+                  <div className="p-8 text-center flex flex-col items-center gap-2 bg-light-surface-container-low">
+                    <span className="font-headline text-headline-sm text-light-on-surface">
+                      {isEn ? 'Grades have not been entered yet' : 'لم يتم رصد الدرجات بعد'}
+                    </span>
+                    <span className="font-body text-body-md text-light-on-surface-variant">
+                      {displayedStudent.name} · {displayedStudent.grade} ({displayedStudent.academicYear})
+                    </span>
+                  </div>
+                ) : (() => {
                   const certSummary = computeCertificateSummary(
                     evaluation.subjects,
                     activeSemesterView,

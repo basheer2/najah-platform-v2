@@ -9,6 +9,7 @@ import type {
   StudentEvaluation,
   StudentFeePayment,
   StudentFinanceSummary,
+  StudentIdCardTemplate,
   StudentRecord,
   VirtualClassSession,
 } from '../types';
@@ -19,6 +20,7 @@ import { WeeklyTimetableManager } from './WeeklyTimetableManager';
 import { HomeworkQuizManager } from './HomeworkQuizManager';
 import { SingleStudentIdCard } from './StudentIdCard';
 import { PrintCertificateModal } from './PrintCertificateModal';
+import { StudentTransferRequestModal } from './StudentTransferRequestModal';
 import { VirtualClassroom } from './VirtualClassroom';
 import { useLocale } from '../contexts/LocaleContext';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
@@ -67,6 +69,8 @@ interface StudentDashboardData {
   jitsiServerUrl: string;
   financeSummary?: StudentFinanceSummary;
   schoolLogoUrl?: string;
+  schoolSubdomain?: string;
+  studentIdCardTemplate?: StudentIdCardTemplate;
   dailyDiaryEntries?: DailyDiaryEntry[];
   schoolPaymentMethods?: SchoolPaymentMethodConfig[];
   biometricPolicyAllowed?: boolean;
@@ -110,6 +114,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [pdfNoticeText, setPdfNoticeText] = useState<string>('');
   const [selectedTranscript, setSelectedTranscript] = useState<HistoricalTranscript | null>(null);
   const [printCurrentOpen, setPrintCurrentOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [selectedResultSemester, setSelectedResultSemester] = useState<string>('all');
 
   // Tuition & payment submission state
@@ -448,6 +453,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       labelEn: 'Show Student ID Card',
       icon: 'qr_code_2',
       onClick: () => setActiveTab('id-card'),
+    },
+    {
+      id: 'st-qa-transfer',
+      label: 'طلب نقل من المدرسة',
+      labelEn: 'Request Transfer',
+      icon: 'swap_horiz',
+      onClick: () => setTransferModalOpen(true),
     },
   ];
 
@@ -1045,7 +1057,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </section>
         )}
 
-        {activeTab === 'current-result' && (() => {
+        {activeTab === 'current-result' && (evaluation.subjects.length === 0 ? (
+          <section className="rounded-2xl border border-light-outline-variant bg-light-surface-container-lowest p-10 text-center flex flex-col items-center gap-2">
+            <h2 className="font-headline text-headline-sm text-light-on-surface">
+              لم يتم رصد الدرجات بعد
+            </h2>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              حسابك الأكاديمي مفعّل للعام الدراسي {student.academicYear} — ستظهر الدرجات فور اعتمادها من لجنة الكنترول.
+            </p>
+          </section>
+        ) : (() => {
           const certSummary = computeCertificateSummary(
             evaluation.subjects,
             selectedResultSemester,
@@ -1274,7 +1295,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               )}
             </section>
           );
-        })()}
+        })())}
 
         {activeTab === 'finance' && (
           <section className="flex flex-col gap-gutter-lg no-print">
@@ -1697,7 +1718,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <SingleStudentIdCard
               student={student}
               schoolName={student.schoolName}
-              academicYear="2025 - 2026"
+              schoolSubdomain={data.schoolSubdomain}
+              schoolLogoUrl={data.schoolLogoUrl}
+              template={data.studentIdCardTemplate}
+              academicYear={student.academicYear || '2025 - 2026'}
+              showPrintButton
             />
           </section>
         )}
@@ -1716,6 +1741,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         evaluation={evaluation}
         termPassThreshold={gradingRules.termPassThreshold}
         selectedSemester={selectedResultSemester}
+      />
+
+      <StudentTransferRequestModal
+        open={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        token={token}
+        seatNumber={student.seatNumber}
+        studentName={student.name}
+        academicYear={student.academicYear || '2025 - 2026'}
+        schoolName={student.schoolName}
       />
     </>
   );

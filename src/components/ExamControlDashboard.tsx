@@ -8,7 +8,10 @@ import type {
   AttendanceLogEntry,
   AuthSession,
   ClassRoomSection,
+  DailyDiaryEntry,
   GuardianInfo,
+  HomeworkItem,
+  HomeworkSubmission,
   ManagedUser,
   PermissionKey,
   School,
@@ -35,6 +38,7 @@ import { BiometricEnrollCard } from './BiometricEnrollCard';
 import { BrandLogo } from './BrandLogo';
 import { RapidGradeEntryWorkspace } from './RapidGradeEntryWorkspace';
 import { SmartAttendanceScanner } from './SmartAttendanceScanner';
+import { ThreeMonthAssessmentSheet } from './ThreeMonthAssessmentSheet';
 
 interface ExamControlDashboardProps {
   token: string;
@@ -71,6 +75,9 @@ interface ControlDashboardData {
   canManageAttendance?: boolean;
   attendance?: Record<string, boolean>;
   attendanceLogs?: AttendanceLogEntry[];
+  dailyDiaryEntries?: DailyDiaryEntry[];
+  homeworks?: HomeworkItem[];
+  homeworkSubmissions?: HomeworkSubmission[];
   biometricPolicyAllowed?: boolean;
   biometricRegistered?: boolean;
   gradingRules: {
@@ -135,6 +142,7 @@ export const ExamControlDashboard: React.FC<ExamControlDashboardProps> = ({
   const [gradeEntryYear, setGradeEntryYear] = useState<string>('');
   const [gradeEntrySemester, setGradeEntrySemester] = useState<AcademicSemester | ''>('');
   const [gradeEntryGrade, setGradeEntryGrade] = useState<string>('');
+  const [gradeSheetMode, setGradeSheetMode] = useState<'continuous_3m' | 'final_exam_grid'>('continuous_3m');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [unlockReason, setUnlockReason] = useState('');
@@ -952,8 +960,8 @@ export const ExamControlDashboard: React.FC<ExamControlDashboardProps> = ({
                       className="w-full py-2 px-3 rounded-lg border border-light-outline-variant bg-light-surface-container-low text-light-on-surface font-label text-label-md focus:border-light-primary focus:outline-none"
                     >
                       <option value="">-- اختر الفصل --</option>
-                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول</option>
-                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني</option>
+                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول (3 أشهر)</option>
+                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني (3 أشهر)</option>
                     </select>
                   </div>
 
@@ -1081,45 +1089,132 @@ export const ExamControlDashboard: React.FC<ExamControlDashboardProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-col gap-gutter-xs">
-                    <h2 className="font-headline text-headline-sm text-light-on-surface">
-                      جدول رصد درجات الطلاب — مادة {currentSubjectName} ({gradeEntryGrade} · {gradeEntrySemester})
-                    </h2>
-                    <span className="font-body text-body-sm text-light-on-surface-variant">
-                      أدخل محصلة أعمال السنة والاختبار؛ يُجمع تلقائياً ويعتبر الطالب راسباً إذا قل مجموع الفصل عن {gradingRules.termPassThreshold}.
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-col gap-gutter-xs">
+                      <h2 className="font-headline text-headline-sm text-light-on-surface">
+                        {gradeSheetMode === 'continuous_3m'
+                          ? `كشف المحصلة الشهرية (3 أشهر) — مادة ${currentSubjectName}`
+                          : `الشبكة الشاملة والاختبار النهائي — مادة ${currentSubjectName}`}
+                      </h2>
+                      <span className="font-body text-body-sm text-light-on-surface-variant">
+                        {gradeEntryGrade} · {gradeEntrySemester} · حد النجاح {gradingRules.termPassThreshold} من 50
+                      </span>
+                    </div>
+
+                    <div
+                      role="tablist"
+                      aria-label="نمط كشف الدرجات"
+                      className="inline-flex p-1 rounded-lg bg-light-surface-container-low border border-light-outline-variant"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={gradeSheetMode === 'continuous_3m'}
+                        onClick={() => setGradeSheetMode('continuous_3m')}
+                        className={`px-3 py-1.5 rounded-md font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
+                          gradeSheetMode === 'continuous_3m'
+                            ? 'bg-light-primary text-light-on-primary shadow-xs'
+                            : 'text-light-on-surface hover:bg-light-surface'
+                        }`}
+                      >
+                        كشف المحصلة الشهرية — 3 أشهر
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={gradeSheetMode === 'final_exam_grid'}
+                        onClick={() => setGradeSheetMode('final_exam_grid')}
+                        className={`px-3 py-1.5 rounded-md font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
+                          gradeSheetMode === 'final_exam_grid'
+                            ? 'bg-light-primary text-light-on-primary shadow-xs'
+                            : 'text-light-on-surface hover:bg-light-surface'
+                        }`}
+                      >
+                        الشبكة الشاملة والاختبار النهائي
+                      </button>
+                    </div>
                   </div>
 
-                  <RapidGradeEntryWorkspace
-                    token={token}
-                    apiBulkEndpoint="/api/control/grades/bulk"
-                    students={filteredStudents}
-                    subjectOptions={subjectOptions}
-                    selectedSubjectId={selectedSubjectId}
-                    onSelectSubjectId={setSelectedSubjectId}
-                    academicYear={gradeEntryYear}
-                    semester={gradeEntrySemester as AcademicSemester}
-                    grade={gradeEntryGrade}
-                    searchQuery={searchQuery}
-                    gradingRules={gradingRules}
-                    canMutateScores={canMutateScores}
-                    isPeriodLocked={isPeriodLocked}
-                    isPeriodPublished={isPeriodPublished}
-                    onDataUpdated={(res) => {
-                      setData((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              students: res.students,
-                              allStudents: res.allStudents || prev.allStudents,
-                              evaluations: res.evaluations || prev.evaluations,
-                            }
-                          : prev
-                      );
-                    }}
-                    onNotice={(msg) => setNoticeMessage(msg)}
-                    onAuthError={onAuthError}
-                  />
+                  {gradeSheetMode === 'continuous_3m' ? (
+                    <ThreeMonthAssessmentSheet
+                      token={token}
+                      saveEndpoint="/api/control/grades/bulk"
+                      students={filteredStudents}
+                      subjectOptions={subjectOptions}
+                      selectedSubjectId={selectedSubjectId}
+                      academicYear={gradeEntryYear}
+                      semester={gradeEntrySemester as AcademicSemester}
+                      grade={gradeEntryGrade}
+                      searchQuery={searchQuery}
+                      canMutateScores={canMutateScores}
+                      isPeriodLocked={isPeriodLocked}
+                      attendanceLogs={data?.attendanceLogs ?? []}
+                      dailyDiaryEntries={data?.dailyDiaryEntries ?? []}
+                      onDataUpdated={(res) => {
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                students: res.students,
+                                allStudents: res.allStudents || prev.allStudents,
+                                evaluations: res.evaluations || prev.evaluations,
+                              }
+                            : prev
+                        );
+                      }}
+                      onNotice={(msg) => setNoticeMessage(msg)}
+                      onAuthError={onAuthError}
+                    />
+                  ) : (
+                    <RapidGradeEntryWorkspace
+                      token={token}
+                      apiBulkEndpoint="/api/control/grades/bulk"
+                      students={filteredStudents}
+                      subjectOptions={subjectOptions}
+                      selectedSubjectId={selectedSubjectId}
+                      onSelectSubjectId={setSelectedSubjectId}
+                      academicYear={gradeEntryYear}
+                      semester={gradeEntrySemester as AcademicSemester}
+                      grade={gradeEntryGrade}
+                      searchQuery={searchQuery}
+                      gradingRules={gradingRules}
+                      canMutateScores={canMutateScores}
+                      isPeriodLocked={isPeriodLocked}
+                      isPeriodPublished={isPeriodPublished}
+                      attendanceLogs={data?.attendanceLogs ?? []}
+                      dailyDiaryEntries={data?.dailyDiaryEntries ?? []}
+                      homeworks={data?.homeworks ?? []}
+                      homeworkSubmissions={data?.homeworkSubmissions ?? []}
+                      assessmentWeights={data.schoolSettings?.continuousAssessmentWeights}
+                      onWeightsSaved={(weights) =>
+                        setData((prev) =>
+                          prev && prev.schoolSettings
+                            ? {
+                                ...prev,
+                                schoolSettings: {
+                                  ...prev.schoolSettings,
+                                  continuousAssessmentWeights: weights,
+                                },
+                              }
+                            : prev
+                        )
+                      }
+                      onDataUpdated={(res) => {
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                students: res.students,
+                                allStudents: res.allStudents || prev.allStudents,
+                                evaluations: res.evaluations || prev.evaluations,
+                              }
+                            : prev
+                        );
+                      }}
+                      onNotice={(msg) => setNoticeMessage(msg)}
+                      onAuthError={onAuthError}
+                    />
+                  )}
                 </section>
               )}
 

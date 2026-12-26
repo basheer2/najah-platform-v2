@@ -21,6 +21,7 @@ import {
   sanitizeHexColor,
 } from '../utils/themeDesign';
 import { BrandLogo } from './BrandLogo';
+import { shouldShowSchoolApkDownloadButton } from '../utils/schoolOperationsV2';
 import { SoundToggle } from './SoundToggle';
 import { AIChatWidget } from './AIChatWidget';
 import {
@@ -65,6 +66,8 @@ interface SchoolSitePayload {
     name: string;
     logoUrl?: string;
   };
+  allowCustomMobileApp?: boolean;
+  androidApkUrl?: string;
 }
 
 const NEWS_CATEGORIES: Array<'الكل' | SchoolNewsCategory> = [
@@ -183,6 +186,11 @@ export const SchoolSubdomainSite: React.FC<SchoolSubdomainSiteProps> = ({
   const btnRadius = getButtonRadiusClass(homepageConfig.borderRadius);
   const fontCss = getFontCssValue(homepageConfig.fontFamily);
   const isListLayout = homepageConfig.cardLayout === 'list';
+  const apkUrl = (site.androidApkUrl || '').trim();
+  const showApkDownload = shouldShowSchoolApkDownloadButton({
+    allowCustomMobileApp: Boolean(site.allowCustomMobileApp),
+    androidApkUrl: apkUrl,
+  });
 
   const orderedSections = (() => {
     const base =
@@ -395,6 +403,19 @@ export const SchoolSubdomainSite: React.FC<SchoolSubdomainSiteProps> = ({
                   >
                     طلب التحاق طالب جديد
                   </button>
+                  {showApkDownload && (
+                    <a
+                      href={apkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex items-center justify-center gap-2 px-gutter-lg py-3 min-h-[44px] ${btnRadius} border border-white/70 bg-emerald-600/90 text-white font-label text-label-md hover:bg-emerald-600 transition-colors`}
+                    >
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                        android
+                      </span>
+                      <span>تحميل تطبيق {school.name} للأندرويد</span>
+                    </a>
+                  )}
                 </div>
                 <div className="w-full max-w-xl">{renderHeroQuickStats(true)}</div>
               </div>
@@ -439,6 +460,19 @@ export const SchoolSubdomainSite: React.FC<SchoolSubdomainSiteProps> = ({
                     >
                       طلب التحاق طالب جديد
                     </button>
+                    {showApkDownload && (
+                      <a
+                        href={apkUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] ${btnRadius} bg-emerald-600 text-white font-label text-label-md shadow-sm hover:bg-emerald-500 transition-colors`}
+                      >
+                        <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                          android
+                        </span>
+                        <span>تحميل تطبيق {school.name} للأندرويد</span>
+                      </a>
+                    )}
                   </div>
                   {renderHeroQuickStats(true)}
                 </div>
@@ -517,6 +551,19 @@ export const SchoolSubdomainSite: React.FC<SchoolSubdomainSiteProps> = ({
                     </span>
                     <span>طلب التحاق طالب جديد</span>
                   </button>
+                  {showApkDownload && (
+                    <a
+                      href={apkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`inline-flex items-center justify-center gap-2 px-6 min-h-[48px] ${btnRadius} bg-emerald-700 text-white text-sm font-bold shadow-[0_10px_24px_-10px_rgba(4,120,87,0.5)] hover:bg-emerald-800 transition-colors whitespace-nowrap`}
+                    >
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                        android
+                      </span>
+                      <span>تحميل تطبيق {school.name} للأندرويد</span>
+                    </a>
+                  )}
                 </div>
 
                 {renderHeroQuickStats(false)}

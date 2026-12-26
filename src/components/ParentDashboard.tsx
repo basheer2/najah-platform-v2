@@ -12,12 +12,14 @@ import type {
   StudentEvaluation,
   StudentFeePayment,
   StudentFinanceSummary,
+  StudentIdCardTemplate,
   StudentRecord,
   VirtualClassSession,
 } from '../types';
 import { BiometricEnrollCard } from './BiometricEnrollCard';
 import { BrandLogo } from './BrandLogo';
 import { PrintCertificateModal } from './PrintCertificateModal';
+import { StudentTransferRequestModal } from './StudentTransferRequestModal';
 import { DashboardShell, type DashboardNavCategory, type DashboardQuickAction } from './DashboardShell';
 import { WeeklyTimetableManager } from './WeeklyTimetableManager';
 import { HomeworkQuizManager } from './HomeworkQuizManager';
@@ -56,6 +58,7 @@ interface ParentDashboardData {
   school: School;
   schoolSettings: SchoolSettings;
   schoolLogoUrl?: string;
+  studentIdCardTemplate?: StudentIdCardTemplate;
   gradingRules: {
     maxCourseworkPerTerm: number;
     maxExamPerTerm: number;
@@ -88,6 +91,7 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   const [selectedSeat, setSelectedSeat] = useState<string>('');
   const [activeTab, setActiveTab] = useState<ParentTab>('results');
   const [printOpen, setPrintOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [activeVoucherPayment, setActiveVoucherPayment] = useState<StudentFeePayment | null>(null);
 
   // Parent Inquiry / Absence Excuse form
@@ -362,6 +366,17 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
       icon: 'qr_code_2',
       onClick: () => setActiveTab('id-card'),
     },
+    ...(activeChild
+      ? [
+          {
+            id: 'p-qa-transfer',
+            label: 'طلب نقل من المدرسة',
+            labelEn: 'Request Transfer',
+            icon: 'swap_horiz',
+            onClick: () => setTransferModalOpen(true),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -1222,7 +1237,10 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
                       student={activeChild.student}
                       schoolName={data.school.name}
                       schoolSubdomain={data.school.subdomain}
+                      schoolLogoUrl={data.schoolLogoUrl}
+                      template={data.studentIdCardTemplate}
                       academicYear={activeChild.student.academicYear || '2025 - 2026'}
+                      showPrintButton
                     />
                   </section>
                 )}
@@ -1250,6 +1268,18 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           evaluation={activeChild.evaluation}
           termPassThreshold={data.gradingRules.termPassThreshold}
           onClose={() => setPrintOpen(false)}
+        />
+      )}
+
+      {activeChild && (
+        <StudentTransferRequestModal
+          open={transferModalOpen}
+          onClose={() => setTransferModalOpen(false)}
+          token={token}
+          seatNumber={activeChild.student.seatNumber}
+          studentName={activeChild.student.name}
+          academicYear={activeChild.student.academicYear || '2025 - 2026'}
+          schoolName={data.school.name}
         />
       )}
     </>

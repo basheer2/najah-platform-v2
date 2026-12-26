@@ -4,9 +4,11 @@ import { apiFetch, ApiError } from '../api/client';
 import type {
   AcademicPeriodLock,
   AcademicSemester,
-  AssessmentCalcMode,
+  AttendanceLogEntry,
   AuthSession,
-  MonthlyAssessmentBreakdown,
+  DailyDiaryEntry,
+  HomeworkItem,
+  HomeworkSubmission,
   PermissionKey,
   School,
   SchoolAcademicYear,
@@ -16,26 +18,15 @@ import type {
   SchoolSettings,
   StudentRecord,
   SubjectCatalogItem,
-  SubjectScoreField,
   TeacherScopeAssignment,
   VirtualClassSession,
   VirtualClassStatus,
 } from '../types';
 import { matchesStudentSmartSearch } from '../utils/arabicSearch';
 import {
-  MAX_ASSESSMENT_SCORE,
-  MAX_ATTENDANCE_SCORE,
-  MAX_EXAM_SCORE,
-  MAX_HOMEWORK_SCORE,
-  calculateNetAssessment,
-  defaultAssessmentBreakdown,
-  getSubjectRatingAr,
   getTeacherAssignedGrades,
   getTeacherAssignedSubjectsForGrade,
-  validateAssessmentBreakdown,
-  validateManualAssessmentScore,
 } from '../utils/assessmentCalc';
-import { evaluateSubject } from '../utils/grading';
 import {
   hasAttendanceManagementAccess,
   hasGradeManagementAccess,
@@ -49,7 +40,7 @@ import { BrandLogo } from './BrandLogo';
 import { VirtualClassroom } from './VirtualClassroom';
 import { SmartAttendanceScanner } from './SmartAttendanceScanner';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
-import type { AttendanceLogEntry, DailyDiaryEntry } from '../types';
+import { ThreeMonthAssessmentSheet } from './ThreeMonthAssessmentSheet';
 
 interface TeacherDashboardProps {
   token: string;
@@ -68,6 +59,8 @@ interface TeacherDashboardData {
   attendance: Record<string, boolean>;
   attendanceLogs?: AttendanceLogEntry[];
   dailyDiaryEntries?: DailyDiaryEntry[];
+  homeworks?: HomeworkItem[];
+  homeworkSubmissions?: HomeworkSubmission[];
   slides: { number: number; title: string; body: string; formula: string }[];
   gradingRules: {
     maxCourseworkPerTerm: number;
@@ -111,8 +104,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const [gradeSemester, setGradeSemester] = useState<AcademicSemester | ''>('');
   const [gradeLevel, setGradeLevel] = useState<string>('');
   const [gradeSearch, setGradeSearch] = useState<string>('');
-  const [assessmentMode, setAssessmentMode] = useState<AssessmentCalcMode>('monthly_avg');
-  const [savingSeatKey, setSavingSeatKey] = useState<string | null>(null);
   const [activeVirtualClass, setActiveVirtualClass] = useState<VirtualClassSession | null>(null);
   const [createVcOpen, setCreateVcOpen] = useState(false);
   const [newVcForm, setNewVcForm] = useState({
@@ -222,151 +213,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   const presentCount = students.filter((s) => attendance[s.seatNumber]).length;
   const currentSlide = slides[slideIdx] || slides[0];
-
-  const handleSaveAssessment = async (
-    seatNumber: string,
-    semester: AcademicSemester,
-    breakdown: MonthlyAssessmentBreakdown,
-    manualScore?: number
-  ) => {
-    const check = validateAssessmentBreakdown(breakdown);
-    if (!check.valid) {
-      setNotice(check.error || 'قيمة المحصلة خارج النطاق المسموح (0-20).');
-      return;
-    }
-    if (breakdown.mode === 'manual') {
-      const mVal = validateManualAssessmentScore(manualScore);
-      if (!mVal.valid) {
-        setNotice(mVal.error || 'درجة المحصلة يجب أن تكون بين 0 و 20.');
-        return;
-      }
-    }
-
-    const netScore =
-      breakdown.mode === 'manual'
-        ? Math.round((Number(manualScore) || 0) * 100) / 100
-        : calculateNetAssessment(breakdown, 0);
-
-    const cwField =
-      semester === 'الفصل الدراسي الأول' ? 'term1Coursework' : 'term2Coursework';
-    const assessmentField =
-      semester === 'الفصل الدراسي الأول' ? 'term1Assessment' : 'term2Assessment';
-
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            students: prev.students.map((st) =>
-              st.seatNumber !== seatNumber
-                ? st
-                : {
-                    ...st,
-                    subjects: st.subjects.map((subj) =>
-                      subj.id === activeSubject.id
-                        ? { ...subj, [cwField]: netScore, [assessmentField]: breakdown }
-                        : subj
-                    ),
-                  }
-            ),
-          }
-        : prev
-    );
-
-    const key = `${seatNumber}-${activeSubject.id}`;
-    setSavingSeatKey(key);
-    try {
-      const res = await apiFetch<{ students: StudentRecord[]; netScore: number }>(
-        '/api/teacher/assessment',
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            seatNumber,
-            subjectId: activeSubject.id,
-            semester,
-            breakdown,
-            manualScore: breakdown.mode === 'manual' ? netScore : undefined,
-          }),
-        },
-        token
-      );
-      setData((prev) => (prev ? { ...prev, students: res.students } : prev));
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 401) {
-          onAuthError(err.status, err.message);
-        } else {
-          setNotice(err.message);
-          apiFetch<TeacherDashboardData>('/api/teacher/dashboard', {}, token)
-            .then((fresh) => setData(fresh))
-            .catch(() => {});
-        }
-      }
-    } finally {
-      setSavingSeatKey((cur) => (cur === key ? null : cur));
-    }
-  };
-
-  const handleUpdateSubjectGrade = async (
-    seatNumber: string,
-    field: SubjectScoreField,
-    value: number
-  ) => {
-    if (field === 'term1Exam' || field === 'term2Exam') {
-      setNotice('رصد درجة الاختبار النهائي (30 درجة) مقيد حصرياً بمدير المدرسة ولجنة الكنترول.');
-      return;
-    }
-    const validation = validateManualAssessmentScore(value);
-    if (!validation.valid) {
-      setNotice(validation.error || 'درجة المحصلة يجب أن تكون بين 0 و 20.');
-      return;
-    }
-
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            students: prev.students.map((st) =>
-              st.seatNumber !== seatNumber
-                ? st
-                : {
-                    ...st,
-                    subjects: st.subjects.map((subj) =>
-                      subj.id === activeSubject.id ? { ...subj, [field]: validation.score } : subj
-                    ),
-                  }
-            ),
-          }
-        : prev
-    );
-
-    try {
-      const res = await apiFetch<{ students: StudentRecord[] }>(
-        '/api/teacher/grades',
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            seatNumber,
-            subjectId: activeSubject.id,
-            field,
-            value: validation.score,
-          }),
-        },
-        token
-      );
-      setData((prev) => (prev ? { ...prev, students: res.students } : prev));
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 401) {
-          onAuthError(err.status, err.message);
-        } else {
-          setNotice(err.message);
-          apiFetch<TeacherDashboardData>('/api/teacher/dashboard', {}, token)
-            .then((fresh) => setData(fresh))
-            .catch(() => {});
-        }
-      }
-    }
-  };
 
   const handleToggleAttendance = async (seatNumber: string) => {
     const nextPresent = !attendance[seatNumber];
@@ -1128,26 +974,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                   <div className="flex flex-col gap-gutter-xs">
                     <h2 className="font-headline text-headline-sm text-light-on-surface">
-                      كشف درجات مادة: {activeSubject.name}
+                      كشف المحصلة الشهرية المنظم (3 أشهر) — مادة {activeSubject.name}
                     </h2>
                     <span className="font-body text-body-sm text-light-on-surface-variant">
                       {!canEditGrades
                         ? 'وضع القراءة فقط — تعديل الدرجات يتطلب تصريحاً من مدير المدرسة.'
-                        : `أعمال السنة (${gradingRules.maxCourseworkPerTerm}) + الاختبار (${gradingRules.maxExamPerTerm}) · حد النجاح ${gradingRules.termPassThreshold}`}
+                        : `محصلة أعمال السنة (${gradingRules.maxCourseworkPerTerm}) + الاختبار النهائي (${gradingRules.maxExamPerTerm}) · حد النجاح ${gradingRules.termPassThreshold}`}
+                      {workspaceReady && isPeriodPublished
+                        ? ` · ${isPeriodLocked ? 'منشور ومعتمد ومغلق' : 'منشور'}`
+                        : ''}
                     </span>
                   </div>
-
-                  {canEditGrades && workspaceReady && !isPeriodLocked && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setNotice(`تم حفظ ومزامنة درجات مادة ${activeSubject.name} مع الكنترول.`)
-                      }
-                      className="px-gutter-lg py-2 rounded-lg bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-secondary cursor-pointer whitespace-nowrap"
-                    >
-                      اعتماد للكنترول
-                    </button>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -1179,8 +1016,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-light-outline-variant bg-light-surface font-label text-label-md"
                     >
                       <option value="">-- اختر الفصل --</option>
-                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول</option>
-                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني</option>
+                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول (3 أشهر)</option>
+                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني (3 أشهر)</option>
                     </select>
                   </div>
 
@@ -1213,7 +1050,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
                   <div>
                     <label className="block font-label text-label-sm text-light-on-surface-variant mb-1">
-                      المادة المخصصة
+                      4. المادة المخصصة
                     </label>
                     <select
                       value={activeSubject.id}
@@ -1243,40 +1080,6 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                       />
                     </div>
                   </div>
-                </div>
-
-                {/* Calculation Mode Switcher for 3-Month Continuous Assessment (20 marks) */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-light-outline-variant">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-label text-label-sm text-light-on-surface-variant">
-                      طريقة حساب المحصلة (20 درجة):
-                    </span>
-                    {[
-                      { id: 'monthly_avg' as const, label: 'تلقائي: متوسط 3 أشهر (0–20)' },
-                      {
-                        id: 'exams_hw_att' as const,
-                        label: 'تلقائي: اختبار (10) + واجبات (5) + حضور (5)',
-                      },
-                      { id: 'manual' as const, label: 'إدخال يدوي مباشر (0–20)' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setAssessmentMode(opt.id)}
-                        className={`px-3 py-1.5 rounded-lg font-label text-label-sm border transition-colors cursor-pointer whitespace-nowrap ${
-                          assessmentMode === opt.id
-                            ? 'bg-light-primary text-light-on-primary border-light-primary'
-                            : 'bg-light-surface border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-low'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-lg">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>الاختبار النهائي (30 درجة) محجوز للكنترول والمدير</span>
-                  </span>
                 </div>
               </div>
 
@@ -1337,248 +1140,27 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                     </div>
                   )}
 
-                  <div className="w-full overflow-x-auto rounded-lg border border-light-outline-variant bg-light-surface-container-lowest shadow-sm">
-                    <table className="w-full text-right border-collapse">
-                      <thead className="bg-light-surface-container-low border-b border-light-outline-variant">
-                        <tr>
-                          <th className="px-3 py-3 font-label text-label-sm whitespace-nowrap">الطالب والصف</th>
-                          <th className="px-3 py-3 font-label text-label-sm whitespace-nowrap">الجلوس</th>
-                          {assessmentMode !== 'manual' && (
-                            <>
-                              <th className="px-2 py-3 font-label text-label-sm whitespace-nowrap">
-                                الشهر الأول ({MAX_ASSESSMENT_SCORE})
-                              </th>
-                              <th className="px-2 py-3 font-label text-label-sm whitespace-nowrap">
-                                الشهر الثاني ({MAX_ASSESSMENT_SCORE})
-                              </th>
-                              <th className="px-2 py-3 font-label text-label-sm whitespace-nowrap">
-                                الشهر الثالث ({MAX_ASSESSMENT_SCORE})
-                              </th>
-                            </>
-                          )}
-                          {assessmentMode === 'exams_hw_att' && (
-                            <>
-                              <th className="px-2 py-3 font-label text-label-sm whitespace-nowrap">
-                                واجبات ({MAX_HOMEWORK_SCORE})
-                              </th>
-                              <th className="px-2 py-3 font-label text-label-sm whitespace-nowrap">
-                                حضور ومشاركة ({MAX_ATTENDANCE_SCORE})
-                              </th>
-                            </>
-                          )}
-                          <th className="px-3 py-3 font-label text-label-sm text-light-primary whitespace-nowrap">
-                            صافي المحصلة ({MAX_ASSESSMENT_SCORE})
-                          </th>
-                          <th className="px-3 py-3 font-label text-label-sm whitespace-nowrap">
-                            الاختبار النهائي ({MAX_EXAM_SCORE})
-                          </th>
-                          <th className="px-3 py-3 font-label text-label-sm text-light-primary whitespace-nowrap">
-                            مجموع الفصل (50)
-                          </th>
-                          <th className="px-3 py-3 font-label text-label-sm whitespace-nowrap">التقدير</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-light-outline-variant">
-                        {workspaceStudents.length === 0 ? (
-                          <tr>
-                            <td colSpan={10} className="px-4 py-8 text-center font-body text-body-sm text-light-on-surface-variant">
-                              لا يوجد طلاب ضمن نطاقك في ({gradeLevel} — {gradeYear})
-                              {gradeSearch.trim() ? ` أو بحث "${gradeSearch}"` : ''}.
-                            </td>
-                          </tr>
-                        ) : (
-                          workspaceStudents.map((st) => {
-                            const subjObj = st.subjects.find((s) => s.id === activeSubject.id);
-                            if (!subjObj) {
-                              return (
-                                <tr key={st.seatNumber}>
-                                  <td colSpan={10} className="px-3 py-3 font-body text-body-sm text-light-on-surface-variant">
-                                    {st.name} ({st.seatNumber}) — المادة غير متاحة ضمن نطاقك لهذا الصف.
-                                  </td>
-                                </tr>
-                              );
-                            }
-
-                            const isTerm1 = gradeSemester === 'الفصل الدراسي الأول';
-                            const currentCw = isTerm1
-                              ? subjObj.term1Coursework
-                              : subjObj.term2Coursework;
-                            const currentExam = isTerm1 ? subjObj.term1Exam : subjObj.term2Exam;
-                            const existingBreakdown = isTerm1
-                              ? subjObj.term1Assessment
-                              : subjObj.term2Assessment;
-                            const effectiveBreakdown: MonthlyAssessmentBreakdown =
-                              existingBreakdown && existingBreakdown.mode === assessmentMode
-                                ? existingBreakdown
-                                : defaultAssessmentBreakdown(currentCw, assessmentMode);
-
-                            const ev = evaluateSubject(subjObj, gradingRules.termPassThreshold);
-                            const termTotal = isTerm1 ? ev.term1Total : ev.term2Total;
-                            const termPassed = isTerm1 ? ev.term1Passed : ev.term2Passed;
-                            const rating = getSubjectRatingAr(termTotal, 50, termPassed);
-                            const activeSem = gradeSemester as AcademicSemester;
-                            const rowSaving = savingSeatKey === `${st.seatNumber}-${activeSubject.id}`;
-
-                            return (
-                              <tr
-                                key={st.seatNumber}
-                                className={
-                                  termPassed
-                                    ? 'hover:bg-light-surface-container-low'
-                                    : 'bg-error-container/20'
-                                }
-                              >
-                                <td className="px-3 py-3">
-                                  <div className="font-title text-title-md whitespace-nowrap">{st.name}</div>
-                                  <div className="font-body text-body-sm text-light-on-surface-variant">
-                                    {st.grade} ({st.classSection})
-                                  </div>
-                                </td>
-                                <td className="px-3 py-3 font-body text-body-sm tabular-nums">{st.seatNumber}</td>
-
-                                {assessmentMode !== 'manual' && (
-                                  <>
-                                    {(['month1', 'month2', 'month3'] as const).map((mKey) => (
-                                      <td key={mKey} className="px-2 py-3">
-                                        <input
-                                          type="number"
-                                          disabled={!canMutateScores}
-                                          min={0}
-                                          max={MAX_ASSESSMENT_SCORE}
-                                          step="0.5"
-                                          value={effectiveBreakdown[mKey]}
-                                          onChange={(e) => {
-                                            const raw = Number(e.target.value);
-                                            const nextVal = Number.isFinite(raw)
-                                              ? Math.max(0, Math.min(MAX_ASSESSMENT_SCORE, raw))
-                                              : 0;
-                                            void handleSaveAssessment(st.seatNumber, activeSem, {
-                                              ...effectiveBreakdown,
-                                              mode: assessmentMode,
-                                              [mKey]: nextVal,
-                                            });
-                                          }}
-                                          className="w-16 px-2 py-1.5 rounded border border-light-outline-variant tabular-nums disabled:opacity-50"
-                                        />
-                                      </td>
-                                    ))}
-                                  </>
-                                )}
-
-                                {assessmentMode === 'exams_hw_att' && (
-                                  <>
-                                    <td className="px-2 py-3">
-                                      <input
-                                        type="number"
-                                        disabled={!canMutateScores}
-                                        min={0}
-                                        max={MAX_HOMEWORK_SCORE}
-                                        step="0.5"
-                                        value={effectiveBreakdown.homework ?? 0}
-                                        onChange={(e) => {
-                                          const raw = Number(e.target.value);
-                                          const nextVal = Number.isFinite(raw)
-                                            ? Math.max(0, Math.min(MAX_HOMEWORK_SCORE, raw))
-                                            : 0;
-                                          void handleSaveAssessment(st.seatNumber, activeSem, {
-                                            ...effectiveBreakdown,
-                                            mode: 'exams_hw_att',
-                                            homework: nextVal,
-                                          });
-                                        }}
-                                        className="w-16 px-2 py-1.5 rounded border border-light-outline-variant tabular-nums disabled:opacity-50"
-                                      />
-                                    </td>
-                                    <td className="px-2 py-3">
-                                      <input
-                                        type="number"
-                                        disabled={!canMutateScores}
-                                        min={0}
-                                        max={MAX_ATTENDANCE_SCORE}
-                                        step="0.5"
-                                        value={effectiveBreakdown.attendance ?? 0}
-                                        onChange={(e) => {
-                                          const raw = Number(e.target.value);
-                                          const nextVal = Number.isFinite(raw)
-                                            ? Math.max(0, Math.min(MAX_ATTENDANCE_SCORE, raw))
-                                            : 0;
-                                          void handleSaveAssessment(st.seatNumber, activeSem, {
-                                            ...effectiveBreakdown,
-                                            mode: 'exams_hw_att',
-                                            attendance: nextVal,
-                                          });
-                                        }}
-                                        className="w-16 px-2 py-1.5 rounded border border-light-outline-variant tabular-nums disabled:opacity-50"
-                                      />
-                                    </td>
-                                  </>
-                                )}
-
-                                <td className="px-3 py-3 font-label text-label-md tabular-nums">
-                                  {assessmentMode === 'manual' ? (
-                                    <input
-                                      type="number"
-                                      disabled={!canMutateScores}
-                                      min={0}
-                                      max={MAX_ASSESSMENT_SCORE}
-                                      step="0.5"
-                                      value={currentCw}
-                                      onChange={(e) => {
-                                        const raw = Number(e.target.value);
-                                        const val = Number.isFinite(raw)
-                                          ? Math.max(0, Math.min(MAX_ASSESSMENT_SCORE, raw))
-                                          : 0;
-                                        void handleUpdateSubjectGrade(
-                                          st.seatNumber,
-                                          isTerm1 ? 'term1Coursework' : 'term2Coursework',
-                                          val
-                                        );
-                                      }}
-                                      className="w-16 px-2 py-1.5 rounded border border-light-primary/50 tabular-nums disabled:opacity-50"
-                                    />
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 text-light-primary font-bold">
-                                      {currentCw} / {MAX_ASSESSMENT_SCORE}
-                                      {rowSaving && <span className="text-body-sm opacity-60">...</span>}
-                                    </span>
-                                  )}
-                                </td>
-
-                                <td className="px-3 py-3">
-                                  <span
-                                    title="الاختبار النهائي محجوز حصرياً لمدير المدرسة ولجنة الكنترول"
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant font-label text-label-sm tabular-nums whitespace-nowrap"
-                                  >
-                                    <Lock className="w-3 h-3 shrink-0" />
-                                    {currentExam} / {MAX_EXAM_SCORE}
-                                  </span>
-                                </td>
-
-                                <td
-                                  className={`px-3 py-3 font-label text-label-lg tabular-nums ${
-                                    termPassed ? 'text-light-primary' : 'text-error font-bold'
-                                  }`}
-                                >
-                                  {termTotal} / 50
-                                </td>
-
-                                <td className="px-3 py-3 font-label text-label-sm whitespace-nowrap">
-                                  <span className={termPassed ? 'text-light-secondary' : 'text-error font-bold'}>
-                                    {rating}
-                                  </span>
-                                  {isPeriodPublished && (
-                                    <span className="block text-body-sm text-light-on-surface-variant">
-                                      {isPeriodLocked ? 'معتمد ومغلق' : 'منشور'}
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                  <ThreeMonthAssessmentSheet
+                    token={token}
+                    saveEndpoint="/api/teacher/assessment/bulk"
+                    students={workspaceStudents}
+                    subjectOptions={gradeScopedSubjects}
+                    selectedSubjectId={activeSubject.id}
+                    academicYear={gradeYear}
+                    semester={gradeSemester as AcademicSemester}
+                    grade={gradeLevel}
+                    searchQuery={gradeSearch}
+                    canMutateScores={canMutateScores}
+                    isPeriodLocked={isPeriodLocked}
+                    isTeacherView
+                    attendanceLogs={data.attendanceLogs ?? []}
+                    dailyDiaryEntries={data.dailyDiaryEntries ?? []}
+                    onDataUpdated={(res) => {
+                      setData((prev) => (prev ? { ...prev, students: res.students } : prev));
+                    }}
+                    onNotice={(msg) => setNotice(msg)}
+                    onAuthError={onAuthError}
+                  />
                 </>
               )}
             </section>

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import {
+  isGlobalSoundEnabled,
   isSoundEnabled,
+  subscribeGlobalSoundEnabled,
   subscribeSoundEnabled,
   toggleSoundEnabled,
 } from '../utils/soundEffects';
@@ -18,11 +20,25 @@ export const SoundToggle: React.FC<SoundToggleProps> = ({
 }) => {
   const { isEn } = useLocale();
   const [enabled, setEnabled] = useState<boolean>(() => isSoundEnabled());
+  const [globalAllowed, setGlobalAllowed] = useState<boolean>(() => isGlobalSoundEnabled());
 
   useEffect(() => {
     setEnabled(isSoundEnabled());
-    return subscribeSoundEnabled(setEnabled);
+    setGlobalAllowed(isGlobalSoundEnabled());
+    const unsubUser = subscribeSoundEnabled(setEnabled);
+    const unsubGlobal = subscribeGlobalSoundEnabled((allowed) => {
+      setGlobalAllowed(allowed);
+      setEnabled(isSoundEnabled());
+    });
+    return () => {
+      unsubUser();
+      unsubGlobal();
+    };
   }, []);
+
+  if (!globalAllowed) {
+    return null;
+  }
 
   const label = enabled
     ? isEn

@@ -109,6 +109,10 @@ export interface School {
   yearRolloverScheduled: boolean;
   monthlyRevenueSar: number;
   isDemo?: boolean;
+  /** Per-school override for custom branded Android APK builder (null/undefined = inherit plan flag). */
+  allowCustomMobileAppOverride?: boolean | null;
+  /** Direct downloadable APK URL once a build is published for the school homepage button. */
+  androidApkUrl?: string;
 }
 
 export interface PublishedPeriodSummary {
@@ -148,15 +152,18 @@ export interface SubjectCatalogItem {
   name: string;
 }
 
-export type AssessmentCalcMode = 'manual' | 'exams_hw_att' | 'monthly_avg';
+export type AssessmentCalcMode = 'manual' | 'exams_hw_att' | 'monthly_avg' | 'three_month_grid';
 
 export interface MonthlyAssessmentBreakdown {
   mode: AssessmentCalcMode;
-  month1: number;      // 0-20 (monthly_avg or exams_hw_att exam score)
-  month2: number;      // 0-20
-  month3: number;      // 0-20
-  homework?: number;   // 0-5 (used in exams_hw_att)
-  attendance?: number; // 0-5 (used in exams_hw_att)
+  month1: number;          // 0-20 (monthly_avg/exams_hw_att) or 0-10 Exam Month 1 (three_month_grid)
+  month2: number;          // 0-20 or 0-10 Exam Month 2 (three_month_grid)
+  month3: number;          // 0-20 or 0-10 Exam Month 3 (three_month_grid)
+  homework?: number;       // 0-5 (exams_hw_att / three_month_grid average homework)
+  attendance?: number;     // 0-5 (exams_hw_att / three_month_grid auto attendance & behavior)
+  homeworkMonth1?: number; // 0-5 Month 1 homework (three_month_grid)
+  homeworkMonth2?: number; // 0-5 Month 2 homework (three_month_grid)
+  homeworkMonth3?: number; // 0-5 Month 3 homework (three_month_grid)
 }
 
 export interface SubjectGrade {
@@ -274,8 +281,14 @@ export interface StudentRecord {
   medicalNotes?: string;
   /** Optional profile photo strictly restricted to male students for optional photo check-in. */
   photoDataUrl?: string;
+  avatarUrl?: string;
+  photo?: string;
   guardian: GuardianInfo;
   subjects: SubjectGrade[];
+  /** True when a newly enrolled student has no grades entered yet. */
+  gradesPending?: boolean;
+  /** Permanently archived grade snapshots from completed academic years before promotion. */
+  archivedYearRecords?: ArchivedStudentYearRecord[];
   isDemo?: boolean;
 }
 
@@ -514,6 +527,8 @@ export interface SchoolSettings {
   schoolAnnouncement: string;
   /** Smart attendance mode: QR only for all students, or optional photo match for males + QR only for females. */
   attendanceMode?: AttendanceMode;
+  continuousAssessmentWeights?: ContinuousAssessmentWeights;
+  studentIdCardTemplate?: StudentIdCardTemplate;
   aiChatSettings?: AIChatSettings;
 }
 
@@ -705,6 +720,8 @@ export interface PlatformSettings {
   brochurePdfUrl?: string;
   promoVoiceoverUrl?: string;
   promoVideoMp4Url?: string;
+  /** Master platform-wide switch to enable/mute all sounds, chimes, applause & voiceovers. */
+  globalSoundEnabled?: boolean;
   themeConfig: PlatformThemeConfig;
   aiChatSettings?: AIChatSettings;
 }
@@ -791,6 +808,8 @@ export interface SubscriptionPlanConfig {
   features: string[];
   highlighted?: boolean;
   active: boolean;
+  /** Whether schools on this subscription plan can build & publish a custom Android APK app. */
+  allowCustomMobileApp?: boolean;
 }
 
 export type PaymentMethodType = 'تحويل بنكي' | 'محفظة إلكترونية' | 'دفع نقدي';
@@ -999,3 +1018,250 @@ export interface HomeworkSubmission {
   submittedAt: string;
   gradedAt?: string;
 }
+
+// ────────────────────────────────────────────────────────────
+// Staff HR, Daily Attendance & Monthly Payroll Types
+// ────────────────────────────────────────────────────────────
+export type StaffPayType = 'fixed_monthly' | 'hourly_class';
+
+export type StaffAttendanceStatus =
+  | 'حاضر'
+  | 'تأخر'
+  | 'إجازة بعذر'
+  | 'غياب بدون عذر';
+
+export interface StaffCompensationProfile {
+  staffId: string;
+  schoolName: string;
+  staffName: string;
+  roleTitle: string;
+  roleKey: UserRole;
+  phone?: string;
+  payType: StaffPayType;
+  /** Fixed monthly salary in YER (if payType === 'fixed_monthly'). */
+  baseMonthlySalaryYer: number;
+  /** Hourly / per-class rate in YER (if payType === 'hourly_class'). */
+  hourlyOrClassRateYer: number;
+  /** Standard monthly hours/classes delivered (used for hourly_class). */
+  standardClassesPerMonth: number;
+  /** Rate per extra/overtime class or hour in YER. */
+  overtimeRateYer: number;
+  /** Deduction per unexcused absence day in YER (defaults to daily base rate if 0). */
+  absenceDeductionPerDayYer: number;
+  updatedAt: string;
+}
+
+export interface StaffAttendanceLog {
+  id: string;
+  schoolName: string;
+  staffId: string;
+  staffName: string;
+  date: string; // YYYY-MM-DD
+  status: StaffAttendanceStatus;
+  checkInTime?: string; // HH:mm
+  note?: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface StaffPayrollAdjustment {
+  id: string;
+  schoolName: string;
+  staffId: string;
+  month: string; // YYYY-MM
+  extraClassesCount: number;
+  bonusesYer: number;
+  advancesLoansYer: number;
+  manualDeductionYer: number;
+  note?: string;
+  updatedAt: string;
+}
+
+export interface StaffPayrollCalculation {
+  staffId: string;
+  staffName: string;
+  roleTitle: string;
+  month: string;
+  payType: StaffPayType;
+  baseSalaryYer: number;
+  overtimeCount: number;
+  overtimeAmountYer: number;
+  bonusesYer: number;
+  grossSalaryYer: number;
+  presentDays: number;
+  lateDays: number;
+  excusedLeaveDays: number;
+  unexcusedAbsenceDays: number;
+  absenceDeductionYer: number;
+  advancesLoansYer: number;
+  manualDeductionYer: number;
+  totalDeductionsYer: number;
+  netPayableYer: number;
+}
+
+export interface StaffSalaryVoucher {
+  id: string;
+  voucherNumber: string; // SAL-YYYY-NNNN
+  schoolName: string;
+  staffId: string;
+  staffName: string;
+  roleTitle: string;
+  staffPhone?: string;
+  month: string; // YYYY-MM
+  payType: StaffPayType;
+  baseSalaryYer: number;
+  overtimeAmountYer: number;
+  bonusesYer: number;
+  absenceDeductionYer: number;
+  advancesLoansYer: number;
+  manualDeductionYer: number;
+  netPaidYer: number;
+  paymentMethod: string;
+  note?: string;
+  issuedBy: string;
+  issuedAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// End-of-Year Student Promotion & Archiving Types
+// ────────────────────────────────────────────────────────────
+export interface ArchivedStudentYearRecord {
+  id: string;
+  seatNumber: string;
+  academicYear: string;
+  grade: string;
+  classSection: string;
+  status: 'promoted' | 'retained';
+  targetGrade?: string;
+  targetAcademicYear?: string;
+  totalScore: number;
+  maxScore: number;
+  percentage: number;
+  failedSubjects: string[];
+  subjects: SubjectGrade[];
+  archivedAt: string;
+  archivedBy: string;
+}
+
+export interface StudentPromotionPreviewItem {
+  seatNumber: string;
+  name: string;
+  currentGrade: string;
+  classSection: string;
+  eligible: boolean;
+  reasonAr: string;
+  percentage: number;
+  failedSubjects: string[];
+}
+
+export interface StudentPromotionResult {
+  completedAcademicYear: string;
+  sourceGrade: string;
+  targetGrade: string;
+  newAcademicYear: string;
+  promotedCount: number;
+  retainedCount: number;
+  promotedStudents: StudentPromotionPreviewItem[];
+  retainedStudents: StudentPromotionPreviewItem[];
+  executedAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Plan-Based Mobile App Upgrade Requests
+// ────────────────────────────────────────────────────────────
+export interface AppUpgradeRequest {
+  id: string;
+  schoolId: string;
+  schoolName: string;
+  currentPlan: SubscriptionPlan;
+  requestedBy: string;
+  note?: string;
+  status: 'pending' | 'reviewed';
+  createdAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Student Transfer & Financial Clearance System
+// ────────────────────────────────────────────────────────────
+export type StudentTransferRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface StudentTransferRequest {
+  id: string;
+  certificateNumber?: string; // TRF-YYYY-NNNN once approved
+  qrPayload?: string;
+  schoolName: string;
+  schoolSubdomain?: string;
+  studentSeatNumber: string;
+  studentAcademicId: string;
+  studentName: string;
+  studentGrade: string;
+  studentClassSection: string;
+  academicYear: string;
+  requestedByRole: 'student' | 'parent';
+  requestedByName: string;
+  targetSchoolType: 'najah' | 'external';
+  targetSchoolName: string;
+  targetSchoolSubdomain?: string;
+  reason: string;
+  status: StudentTransferRequestStatus;
+  unpaidBalanceYer: number;
+  waivedByPrincipal?: boolean;
+  waiverReason?: string;
+  clearedAtApproval?: boolean;
+  gradeSummarySnapshot?: {
+    hasGrades: boolean;
+    percentage: number;
+    subjectsCount: number;
+    subjects: SubjectGrade[];
+  };
+  forwardedAdmissionId?: string;
+  decisionNote?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  createdAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Automated Continuous Assessment Weights (20 marks total)
+// ────────────────────────────────────────────────────────────
+export interface ContinuousAssessmentWeights {
+  monthlyExamsWeight: number; // default 10
+  homeworkWeight: number;     // default 4
+  attendanceWeight: number;   // default 3
+  behaviorWeight: number;     // default 3
+}
+
+// ────────────────────────────────────────────────────────────
+// Smart Student ID Card Visual Template Customizer
+// ────────────────────────────────────────────────────────────
+export type IdCardOrientation = 'horizontal' | 'vertical';
+export type IdCardThemePreset = 'royal_blue' | 'emerald_teal' | 'prestige_gold' | 'school_brand';
+export type IdCardBorderStyle = 'solid' | 'double' | 'minimal' | 'gradient';
+export type IdCardPatternStyle = 'none' | 'dots' | 'grid' | 'diamond';
+
+export interface StudentIdCardTemplate {
+  orientation: IdCardOrientation;
+  themePreset: IdCardThemePreset;
+  borderStyle: IdCardBorderStyle;
+  cornerRadius: 'sharp' | 'rounded' | 'soft';
+  patternStyle: IdCardPatternStyle;
+  customPrimaryColor?: string;
+  customAccentColor?: string;
+  showSchoolLogoAndName: boolean;
+  showStudentPhoto: boolean;
+  femalePhotoPrivacyEmblem: boolean;
+  showStudentName: boolean;
+  showGradeAndSection: boolean;
+  showSeatNumber: boolean;
+  showAcademicId: boolean;
+  showAcademicYear: boolean;
+  showGuardianPhone: boolean;
+  showQrCode: boolean;
+  showPrincipalStamp: boolean;
+  principalStampLabel: string;
+  principalSignatureUrl?: string;
+  footerNotice: string;
+}
+
+
+

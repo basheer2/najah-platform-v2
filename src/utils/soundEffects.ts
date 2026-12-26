@@ -19,22 +19,61 @@ export interface ResultCelebrationParams {
 type SoundEnabledListener = (enabled: boolean) => void;
 
 const listeners = new Set<SoundEnabledListener>();
+const globalListeners = new Set<SoundEnabledListener>();
 let sharedAudioCtx: AudioContext | null = null;
 let memoryFallbackEnabled = true;
+let globalSoundAllowed = true;
 const lastPlayedByKey = new Map<string, number>();
+
+export function isGlobalSoundEnabled(): boolean {
+  return globalSoundAllowed;
+}
+
+export function setGlobalSoundEnabled(enabled: boolean): void {
+  globalSoundAllowed = Boolean(enabled);
+  if (!globalSoundAllowed) {
+    stopSpeech();
+  }
+  for (const listener of globalListeners) {
+    try {
+      listener(globalSoundAllowed);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+  for (const listener of listeners) {
+    try {
+      listener(isSoundEnabled());
+    } catch {
+      // Isolate listener errors
+    }
+  }
+}
+
+export function subscribeGlobalSoundEnabled(listener: SoundEnabledListener): () => void {
+  globalListeners.add(listener);
+  return () => {
+    globalListeners.delete(listener);
+  };
+}
 
 export function parseSoundEnabledValue(raw: string | null | undefined): boolean {
   if (raw === 'false' || raw === '0') return false;
   return true;
 }
 
-export function isSoundEnabled(): boolean {
+export function isUserSoundEnabled(): boolean {
   if (typeof window === 'undefined') return memoryFallbackEnabled;
   try {
     return parseSoundEnabledValue(window.localStorage.getItem(SOUND_STORAGE_KEY));
   } catch {
     return memoryFallbackEnabled;
   }
+}
+
+export function isSoundEnabled(): boolean {
+  if (!globalSoundAllowed) return false;
+  return isUserSoundEnabled();
 }
 
 export function setSoundEnabled(enabled: boolean): void {
@@ -59,7 +98,11 @@ export function setSoundEnabled(enabled: boolean): void {
 }
 
 export function toggleSoundEnabled(): boolean {
-  const next = !isSoundEnabled();
+  if (!globalSoundAllowed) {
+    stopSpeech();
+    return false;
+  }
+  const next = !isUserSoundEnabled();
   setSoundEnabled(next);
   if (next) {
     playToggleOnClick();

@@ -11,6 +11,8 @@ import type {
   GradeFeeStructure,
   GradeLeaderboardGroup,
   GuardianInfo,
+  HomeworkItem,
+  HomeworkSubmission,
   ManagedUser,
   ParentNotification,
   PermissionKey,
@@ -57,16 +59,22 @@ import { HomeworkQuizManager } from './HomeworkQuizManager';
 import { CloudPersistenceCard } from './CloudPersistenceCard';
 import { DriveBackupController } from './DriveBackupController';
 import { AIChatSettingsPanel } from './AIChatSettingsPanel';
-import { SchoolApkBuilderPanel } from './SchoolApkBuilderPanel';
+import { SchoolMobileAppGate } from './SchoolMobileAppGate';
+import { PrincipalTransfersTab } from './PrincipalTransfersTab';
 import { SmartAttendanceScanner } from './SmartAttendanceScanner';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
 import { ATTENDANCE_MODES, sanitizeAttendanceMode } from '../utils/operationsUtils';
 import type { AttendanceMode, DailyDiaryEntry } from '../types';
 import { PrincipalFinanceTab } from './PrincipalFinanceTab';
+import { PrincipalHRTab } from './PrincipalHRTab';
+import { AppreciationCertificatesModal } from './AppreciationCertificatesModal';
+import { StudentPromotionModal } from './StudentPromotionModal';
+import { studentHasGrades } from '../utils/schoolOperationsV2';
 import { PrincipalNotificationsTab } from './PrincipalNotificationsTab';
 import { PrincipalSiteBuilderTab } from './PrincipalSiteBuilderTab';
 import { PrincipalAdmissionsInbox } from './PrincipalAdmissionsInbox';
 import { RapidGradeEntryWorkspace } from './RapidGradeEntryWorkspace';
+import { ThreeMonthAssessmentSheet } from './ThreeMonthAssessmentSheet';
 import { VirtualClassroom } from './VirtualClassroom';
 import {
   buildSchoolBackupFilename,
@@ -109,6 +117,8 @@ interface PrincipalDashboardData {
   teachers: { id: string; name: string; subject: string; classes: string; status: string }[];
   attendanceLogs: AttendanceLogEntry[];
   dailyDiaryEntries?: DailyDiaryEntry[];
+  homeworks?: HomeworkItem[];
+  homeworkSubmissions?: HomeworkSubmission[];
   parentNotices: ParentNotification[];
   leaderboards: GradeLeaderboardGroup[];
   securityAuditLogs: SecurityAuditEntry[];
@@ -120,6 +130,9 @@ interface PrincipalDashboardData {
   schoolPaymentMethods: SchoolPaymentMethodConfig[];
   studentFeePayments: StudentFeePayment[];
   financeSummaries: Record<string, StudentFinanceSummary>;
+  allowCustomMobileApp?: boolean;
+  androidApkUrl?: string;
+  transferRequestsCount?: number;
 }
 
 type PrincipalNav =
@@ -128,6 +141,7 @@ type PrincipalNav =
   | 'timetable'
   | 'students'
   | 'admissions'
+  | 'transfers'
   | 'id-cards'
   | 'classes'
   | 'virtual-classes'
@@ -137,6 +151,7 @@ type PrincipalNav =
   | 'rosters'
   | 'attendance'
   | 'finance'
+  | 'hr'
   | 'notifications'
   | 'site'
   | 'mobile-app'
@@ -225,6 +240,9 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
   const [data, setData] = useState<PrincipalDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeNav, setActiveNav] = useState<PrincipalNav>('overview');
+  const [certificatesModalOpen, setCertificatesModalOpen] = useState(false);
+  const [certificatesInitialCategory, setCertificatesInitialCategory] = useState<'academic' | 'behavior' | 'manual'>('academic');
+  const [promotionModalOpen, setPromotionModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [errorBanner, setErrorBanner] = useState('');
@@ -389,6 +407,7 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
   const [gradeEntryYear, setGradeEntryYear] = useState('');
   const [gradeEntrySemester, setGradeEntrySemester] = useState<AcademicSemester | ''>('');
   const [gradeEntryGrade, setGradeEntryGrade] = useState('');
+  const [gradeSheetMode, setGradeSheetMode] = useState<'continuous_3m' | 'final_exam_grid'>('continuous_3m');
   const [gradeEntrySearch, setGradeEntrySearch] = useState('');
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [unlockReason, setUnlockReason] = useState('');
@@ -1406,6 +1425,13 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           badge: pendingAdmissionsCount > 0 ? pendingAdmissionsCount : undefined,
         },
         {
+          id: 'transfers',
+          label: 'طلبات نقل الطلاب',
+          labelEn: 'Student Transfers',
+          icon: 'swap_horiz',
+          badge: (data.transferRequestsCount || 0) > 0 ? data.transferRequestsCount : undefined,
+        },
+        {
           id: 'id-cards',
           label: 'بطاقات الطلاب الذكية (QR)',
           labelEn: 'Student ID Cards (QR)',
@@ -1469,6 +1495,12 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           labelEn: 'Tuition & Fees',
           icon: 'account_balance_wallet',
           mobilePrimary: true,
+        },
+        {
+          id: 'hr',
+          label: 'شؤون الموظفين والرواتب',
+          labelEn: 'HR & Payroll',
+          icon: 'badge',
         },
         {
           id: 'attendance',
@@ -1982,7 +2014,26 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
 
         {/* ACADEMIC YEARS & GRADE LEVELS TAB */}
         {activeNav === 'academic' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
+          <div className="flex flex-col gap-gutter-lg">
+            <div className="flex flex-wrap items-center justify-between gap-gutter-md rounded-xl border border-indigo-200 bg-indigo-50/70 p-gutter-md">
+              <div className="flex flex-col gap-1">
+                <h2 className="font-headline text-headline-sm text-indigo-950">
+                  ترحيل الطلاب للعام الدراسي الجديد
+                </h2>
+                <p className="font-body text-body-sm text-indigo-800">
+                  فحص صارم لاجتياز جميع المواد، أرشفة نهائية لسجل العام المنتهي، وتقرير بالمرحّلين والباقين للإعادة.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromotionModalOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-700 px-5 py-2.5 font-label text-label-md text-white hover:bg-indigo-800 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-title-sm" aria-hidden="true">move_up</span>
+                <span>فتح أداة ترحيل الطلاب</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
             {/* Academic Years */}
             <section className="lg:col-span-6 bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
               <h2 className="font-headline text-headline-sm text-light-on-surface">
@@ -2142,6 +2193,7 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
                 ))}
               </div>
             </section>
+            </div>
           </div>
         )}
 
@@ -2250,11 +2302,15 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
                           <div className={st.enrollmentStatus === 'active' ? 'text-light-secondary' : 'text-error'}>
                             {ENROLLMENT_LABELS[st.enrollmentStatus]}
                           </div>
-                          {ev && (
+                          {!studentHasGrades(st) ? (
+                            <div className="inline-flex rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                              لم يتم رصد الدرجات بعد
+                            </div>
+                          ) : ev ? (
                             <div className="text-light-on-surface-variant tabular-nums">
                               {ev.appreciation} ({ev.percentage}%)
                             </div>
-                          )}
+                          ) : null}
                         </td>
                         <td className="px-3 py-3">
                           <button
@@ -2886,6 +2942,17 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
                         {data.school.resultsPublished ? 'إخفاء بوابة المدرسة مؤقتاً' : 'نشر بوابة المدرسة'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCertificatesInitialCategory('academic');
+                        setCertificatesModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 text-white font-label text-label-sm hover:bg-amber-700 whitespace-nowrap cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-title-sm" aria-hidden="true">workspace_premium</span>
+                      <span>شهادات التفوق التلقائية</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2920,8 +2987,8 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
                       className="w-full px-3 py-2 rounded-lg border border-light-outline bg-light-surface font-label text-label-md"
                     >
                       <option value="">-- اختر الفصل --</option>
-                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول</option>
-                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني</option>
+                      <option value="الفصل الدراسي الأول">الفصل الدراسي الأول (3 أشهر)</option>
+                      <option value="الفصل الدراسي الثاني">الفصل الدراسي الثاني (3 أشهر)</option>
                     </select>
                   </div>
 
@@ -3054,36 +3121,126 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
                     </div>
                   )}
 
-                  <RapidGradeEntryWorkspace
-                    token={token}
-                    apiBulkEndpoint="/api/principal/grades/bulk"
-                    students={workspaceStudents}
-                    subjectOptions={subjectOptions}
-                    selectedSubjectId={selectedSubjectId}
-                    onSelectSubjectId={setSelectedSubjectId}
-                    academicYear={gradeEntryYear}
-                    semester={gradeEntrySemester as AcademicSemester}
-                    grade={gradeEntryGrade}
-                    searchQuery={gradeEntrySearch}
-                    gradingRules={data.gradingRules}
-                    canMutateScores={canMutateScores}
-                    isPeriodLocked={isPeriodLocked}
-                    isPeriodPublished={isPeriodPublished}
-                    onDataUpdated={(res) => {
-                      setData((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              students: res.students,
-                              allStudents: res.allStudents ?? prev.allStudents,
-                              evaluations: res.evaluations ?? prev.evaluations,
-                            }
-                          : prev
-                      );
-                    }}
-                    onNotice={(msg) => showMessage(msg)}
-                    onAuthError={onAuthError}
-                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="font-body text-body-sm text-light-on-surface-variant">
+                      {gradeSheetMode === 'continuous_3m'
+                        ? 'كشف المحصلة الشهرية (3 أشهر): أدخل درجات الاختبارات (0–10) والواجبات (0–5) لكل شهر مع احتساب الحضور والسلوك تلقائياً.'
+                        : 'الشبكة الشاملة والاختبار النهائي (30 درجة) وإجماليات المواد.'}
+                    </div>
+                    <div
+                      role="tablist"
+                      aria-label="نمط كشف الدرجات"
+                      className="inline-flex p-1 rounded-lg bg-light-surface-container-low border border-light-outline-variant"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={gradeSheetMode === 'continuous_3m'}
+                        onClick={() => setGradeSheetMode('continuous_3m')}
+                        className={`px-3 py-1.5 rounded-md font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
+                          gradeSheetMode === 'continuous_3m'
+                            ? 'bg-light-primary text-light-on-primary shadow-xs'
+                            : 'text-light-on-surface hover:bg-light-surface'
+                        }`}
+                      >
+                        كشف المحصلة الشهرية — 3 أشهر
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={gradeSheetMode === 'final_exam_grid'}
+                        onClick={() => setGradeSheetMode('final_exam_grid')}
+                        className={`px-3 py-1.5 rounded-md font-label text-label-sm transition-colors cursor-pointer whitespace-nowrap ${
+                          gradeSheetMode === 'final_exam_grid'
+                            ? 'bg-light-primary text-light-on-primary shadow-xs'
+                            : 'text-light-on-surface hover:bg-light-surface'
+                        }`}
+                      >
+                        الشبكة الشاملة والاختبار النهائي
+                      </button>
+                    </div>
+                  </div>
+
+                  {gradeSheetMode === 'continuous_3m' ? (
+                    <ThreeMonthAssessmentSheet
+                      token={token}
+                      saveEndpoint="/api/principal/grades/bulk"
+                      students={workspaceStudents}
+                      subjectOptions={subjectOptions}
+                      selectedSubjectId={selectedSubjectId}
+                      academicYear={gradeEntryYear}
+                      semester={gradeEntrySemester as AcademicSemester}
+                      grade={gradeEntryGrade}
+                      searchQuery={gradeEntrySearch}
+                      canMutateScores={canMutateScores}
+                      isPeriodLocked={isPeriodLocked}
+                      attendanceLogs={data.attendanceLogs ?? []}
+                      dailyDiaryEntries={data.dailyDiaryEntries ?? []}
+                      onDataUpdated={(res) => {
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                students: res.students,
+                                allStudents: res.allStudents ?? prev.allStudents,
+                                evaluations: res.evaluations ?? prev.evaluations,
+                              }
+                            : prev
+                        );
+                      }}
+                      onNotice={(msg) => showMessage(msg)}
+                      onAuthError={onAuthError}
+                    />
+                  ) : (
+                    <RapidGradeEntryWorkspace
+                      token={token}
+                      apiBulkEndpoint="/api/principal/grades/bulk"
+                      students={workspaceStudents}
+                      subjectOptions={subjectOptions}
+                      selectedSubjectId={selectedSubjectId}
+                      onSelectSubjectId={setSelectedSubjectId}
+                      academicYear={gradeEntryYear}
+                      semester={gradeEntrySemester as AcademicSemester}
+                      grade={gradeEntryGrade}
+                      searchQuery={gradeEntrySearch}
+                      gradingRules={data.gradingRules}
+                      canMutateScores={canMutateScores}
+                      isPeriodLocked={isPeriodLocked}
+                      isPeriodPublished={isPeriodPublished}
+                      attendanceLogs={data.attendanceLogs ?? []}
+                      dailyDiaryEntries={data.dailyDiaryEntries ?? []}
+                      homeworks={data.homeworks ?? []}
+                      homeworkSubmissions={data.homeworkSubmissions ?? []}
+                      assessmentWeights={data.schoolSettings?.continuousAssessmentWeights}
+                      onWeightsSaved={(weights) =>
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                schoolSettings: {
+                                  ...prev.schoolSettings,
+                                  continuousAssessmentWeights: weights,
+                                },
+                              }
+                            : prev
+                        )
+                      }
+                      onDataUpdated={(res) => {
+                        setData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                students: res.students,
+                                allStudents: res.allStudents ?? prev.allStudents,
+                                evaluations: res.evaluations ?? prev.evaluations,
+                              }
+                            : prev
+                        );
+                      }}
+                      onNotice={(msg) => showMessage(msg)}
+                      onAuthError={onAuthError}
+                    />
+                  )}
                 </>
               )}
 
@@ -3145,25 +3302,59 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
 
         {/* ACADEMIC ROSTERS & REPORTS TAB */}
         {activeNav === 'rosters' && (
-          <AcademicRostersReportsView
-            schoolName={data.school.name}
-            schoolLogoUrl={data.homepageConfig?.logoUrl}
-            principalName={data.schoolSettings.principalName}
-            students={allSchoolStudents}
-            academicYears={academicYears}
-            academicPeriodLocks={academicPeriodLocks}
-            gradeLevels={gradeLevels}
-            classSections={classSections}
-            subjectCatalog={subjectOptions}
-            gradingRules={data.gradingRules}
-            evaluations={data.evaluations}
-            financeSummaries={data.financeSummaries}
-          />
+          <div className="flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-center justify-between gap-gutter-sm rounded-xl border border-amber-200 bg-amber-50/70 px-gutter-md py-3">
+              <span className="font-body text-body-sm text-amber-900">
+                يمكنك توليد وطباعة شهادات شكر وتفوق ذهبية تلقائياً لأوائل الطلبة والمتميزين سلوكياً ومشاركتها عبر واتساب وفيسبوك.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCertificatesInitialCategory('academic');
+                  setCertificatesModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 font-label text-label-sm text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-title-sm" aria-hidden="true">workspace_premium</span>
+                <span>شهادات الشكر والتفوق التلقائية</span>
+              </button>
+            </div>
+            <AcademicRostersReportsView
+              schoolName={data.school.name}
+              schoolLogoUrl={data.homepageConfig?.logoUrl}
+              principalName={data.schoolSettings.principalName}
+              students={allSchoolStudents}
+              academicYears={academicYears}
+              academicPeriodLocks={academicPeriodLocks}
+              gradeLevels={gradeLevels}
+              classSections={classSections}
+              subjectCatalog={subjectOptions}
+              gradingRules={data.gradingRules}
+              evaluations={data.evaluations}
+              financeSummaries={data.financeSummaries}
+            />
+          </div>
         )}
 
         {/* ATTENDANCE, BEHAVIOR & PARENT COMMUNICATION TAB */}
         {activeNav === 'attendance' && (
           <div className="flex flex-col gap-gutter-lg">
+            <div className="flex flex-wrap items-center justify-between gap-gutter-sm rounded-xl border border-amber-200 bg-amber-50/70 px-gutter-md py-3">
+              <span className="font-body text-body-sm text-amber-900">
+                كرّم الطلبة أصحاب أعلى نقاط تميز والتزام سلوكي في دفتر المتابعة اليومي بشهادات تقدير فاخرة.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCertificatesInitialCategory('behavior');
+                  setCertificatesModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 font-label text-label-sm text-white hover:bg-amber-700 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-title-sm" aria-hidden="true">workspace_premium</span>
+                <span>إصدار شهادات التميز السلوكي</span>
+              </button>
+            </div>
             <SmartAttendanceScanner
               role="principal"
               token={token}
@@ -3376,6 +3567,14 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           />
         )}
 
+        {/* STAFF HR, DAILY ATTENDANCE & MONTHLY PAYROLL TAB */}
+        {activeNav === 'hr' && (
+          <PrincipalHRTab
+            schoolName={data.school.name}
+            schoolLogoUrl={data.homepageConfig?.logoUrl}
+          />
+        )}
+
         {/* WHATSAPP & SMS NOTIFICATIONS CENTER TAB */}
         {activeNav === 'notifications' && (
           <PrincipalNotificationsTab
@@ -3405,6 +3604,16 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           />
         )}
 
+        {/* STUDENT TRANSFER & CLEARANCE REQUESTS TAB */}
+        {activeNav === 'transfers' && (
+          <PrincipalTransfersTab
+            token={token}
+            schoolName={data.school.name}
+            schoolLogoUrl={data.homepageConfig?.logoUrl}
+            onUpdated={() => void loadDashboard()}
+          />
+        )}
+
         {/* SCHOOL SUBDOMAIN HOMEPAGE & NEWS MANAGEMENT TAB */}
         {activeNav === 'site' && (
           <PrincipalSiteBuilderTab
@@ -3428,18 +3637,29 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
 
         {/* ANDROID APK WHITE-LABEL BUILDER TAB */}
         {activeNav === 'mobile-app' && (
-          <SchoolApkBuilderPanel
+          <SchoolMobileAppGate
             token={token}
-            lockedToSingleSchool
-            schools={[
-              {
-                id: data.school.id,
-                name: data.school.name,
-                subdomain: data.school.subdomain,
-                primaryColor: homepageDraft.primaryColor || '#0F766E',
-                logoUrl: homepageDraft.logoUrl || '',
-              },
-            ]}
+            school={{
+              id: data.school.id,
+              name: data.school.name,
+              subdomain: data.school.subdomain,
+              plan: data.school.plan,
+              primaryColor: homepageDraft.primaryColor || '#0F766E',
+              logoUrl: homepageDraft.logoUrl || '',
+            }}
+            allowCustomMobileApp={Boolean(data.allowCustomMobileApp)}
+            initialApkUrl={data.androidApkUrl || data.school.androidApkUrl || ''}
+            onApkUrlSaved={(url) =>
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      androidApkUrl: url,
+                      school: { ...prev.school, androidApkUrl: url },
+                    }
+                  : prev
+              )
+            }
             onAuthError={onAuthError}
           />
         )}
@@ -4027,9 +4247,27 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
 
         {activeNav === 'id-cards' && (
           <StudentIdCardDirectory
+            token={token}
             students={data.students}
             schoolName={data.school.name}
             schoolSubdomain={data.school.subdomain}
+            schoolLogoUrl={data.homepageConfig?.logoUrl || ''}
+            schoolPrimaryColor={data.homepageConfig?.primaryColor || '#0F766E'}
+            schoolAccentColor={data.homepageConfig?.accentColor || '#D97706'}
+            template={data.schoolSettings?.studentIdCardTemplate}
+            onTemplateSaved={(saved) =>
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      schoolSettings: {
+                        ...prev.schoolSettings,
+                        studentIdCardTemplate: saved,
+                      },
+                    }
+                  : prev
+              )
+            }
             academicYear={
               data.academicYears.find((y) => y.status === 'نشط')?.label || '2025 - 2026'
             }
@@ -5721,6 +5959,33 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           </div>
         </div>
       )}
+
+      <AppreciationCertificatesModal
+        open={certificatesModalOpen}
+        onClose={() => setCertificatesModalOpen(false)}
+        schoolName={data.school.name}
+        schoolLogoUrl={data.homepageConfig?.logoUrl}
+        principalName={data.schoolSettings.principalName}
+        activeAcademicYear={
+          academicYears.find((y) => y.isActive)?.label || academicYears[0]?.label || '2025 - 2026'
+        }
+        students={allSchoolStudents}
+        diaryEntries={data.dailyDiaryEntries ?? []}
+        initialCategory={certificatesInitialCategory}
+      />
+
+      <StudentPromotionModal
+        open={promotionModalOpen}
+        onClose={() => setPromotionModalOpen(false)}
+        academicYears={academicYears.map((y) => y.label)}
+        gradeLevels={gradeOptions}
+        activeAcademicYear={
+          academicYears.find((y) => y.isActive)?.label || academicYears[0]?.label || '2025 - 2026'
+        }
+        onPromoted={async () => {
+          await loadDashboard();
+        }}
+      />
     </>
   );
 };

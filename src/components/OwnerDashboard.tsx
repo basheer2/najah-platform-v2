@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { apiFetch, ApiError } from '../api/client';
 import type {
+  AppUpgradeRequest,
   CustomContentSection,
   DemoDataCounts,
   DesignBorderRadius,
@@ -49,7 +50,7 @@ import { DriveBackupController } from './DriveBackupController';
 import { AIChatSettingsPanel } from './AIChatSettingsPanel';
 import { SchoolApkBuilderPanel } from './SchoolApkBuilderPanel';
 import { emitSaveFeedback } from '../utils/feedbackBus';
-import { playSavePopChime } from '../utils/soundEffects';
+import { playSavePopChime, setGlobalSoundEnabled } from '../utils/soundEffects';
 import { useLocale } from '../contexts/LocaleContext';
 import { CURRENCY_META, CURRENCY_ORDER, type CurrencyCode } from '../utils/localization';
 
@@ -67,6 +68,7 @@ interface OwnerDashboardData {
   subscriptionPlans?: SubscriptionPlanConfig[];
   paymentMethods?: PaymentMethodConfig[];
   schoolJoinRequests?: SchoolJoinRequest[];
+  appUpgradeRequests?: AppUpgradeRequest[];
   ownerUsers: ManagedUser[];
   securityAuditLogs: SecurityAuditEntry[];
   passwordResetRequests: PrincipalPasswordResetRequest[];
@@ -194,6 +196,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     featuresText: string;
     highlighted: boolean;
     active: boolean;
+    allowCustomMobileApp: boolean;
   }>({
     id: '',
     name: '',
@@ -206,6 +209,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     featuresText: '',
     highlighted: false,
     active: true,
+    allowCustomMobileApp: false,
   });
 
   // Payment Methods CRUD state
@@ -471,6 +475,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       );
       setData((prev) => (prev ? { ...prev, platformSettings: res.platformSettings } : prev));
       setSettingsDraft(res.platformSettings);
+      setGlobalSoundEnabled(res.platformSettings.globalSoundEnabled !== false);
       setNoticeText(msg);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -495,16 +500,21 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       | 'allowPublicResultLookup'
       | 'showHomeLeaderboard'
       | 'allowCertificatePrinting'
-      | 'allowSelfRegistration',
+      | 'allowSelfRegistration'
+      | 'globalSoundEnabled',
     label: string
   ) => {
+    const currentValue =
+      key === 'globalSoundEnabled'
+        ? data.platformSettings.globalSoundEnabled !== false
+        : Boolean(data.platformSettings[key]);
     const updated: PlatformSettings = {
       ...data.platformSettings,
-      [key]: !data.platformSettings[key],
+      [key]: !currentValue,
     };
     await applySettingsUpdate(
       updated,
-      `تم ${updated[key] ? 'تفعيل' : 'تعطيل'} (${label}) بنجاح.`
+      `تم ${updated[key] ? 'تفعيل' : 'إلغاء'} (${label}) بنجاح.`
     );
   };
 
@@ -968,6 +978,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       features,
       highlighted: planForm.highlighted,
       active: planForm.active,
+      allowCustomMobileApp: planForm.allowCustomMobileApp,
     };
     try {
       const res = planForm.id
@@ -995,6 +1006,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         featuresText: '',
         highlighted: false,
         active: true,
+        allowCustomMobileApp: false,
       });
     } catch (err) {
       if (err instanceof ApiError) setErrorBanner(err.message);
@@ -1611,13 +1623,22 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                     icon: 'domain_add',
                   },
                   {
+                    key: 'globalSoundEnabled' as const,
+                    label: 'تفعيل / إلغاء التفاعلات والمؤثرات الصوتية للمنصة',
+                    desc: 'التحكم العام بالنغمات والتصفيق والنطق الصوتي العربي',
+                    icon: 'volume_up',
+                  },
+                  {
                     key: 'maintenanceMode' as const,
                     label: 'وضع الصيانة المجدولة',
                     desc: 'عرض تنبيه صيانة أعلى البوابات',
                     icon: 'engineering',
                   },
                 ].map((ctrl) => {
-                  const enabled = data.platformSettings[ctrl.key];
+                  const enabled =
+                    ctrl.key === 'globalSoundEnabled'
+                      ? data.platformSettings.globalSoundEnabled !== false
+                      : Boolean(data.platformSettings[ctrl.key]);
                   const isWarning = ctrl.key === 'maintenanceMode' && enabled;
                   return (
                     <div
@@ -3486,6 +3507,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                           featuresText: '',
                           highlighted: false,
                           active: true,
+                          allowCustomMobileApp: false,
                         })
                       }
                       className="font-label text-label-sm text-error cursor-pointer"
@@ -3598,6 +3620,17 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                       />
                       <span>عدد طلاب غير محدود</span>
                     </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-label text-label-sm text-emerald-800">
+                      <input
+                        type="checkbox"
+                        checked={planForm.allowCustomMobileApp}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, allowCustomMobileApp: e.target.checked })
+                        }
+                        className="w-4 h-4 rounded text-emerald-700"
+                      />
+                      <span>تشمل تطبيق أندرويد مستقل باسم وشعار المدرسة</span>
+                    </label>
                   </div>
                   <button
                     type="submit"
@@ -3635,6 +3668,17 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                           : `حتى ${tier.maxStudents.toLocaleString('en-US')} طالب`}{' '}
                         · {tier.features.length} ميزة
                       </span>
+                      <span
+                        className={`inline-flex w-fit items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          tier.allowCustomMobileApp
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {tier.allowCustomMobileApp
+                          ? 'تشمل تطبيق أندرويد خاص ✓'
+                          : 'بدون تطبيق أندرويد مستقل'}
+                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-light-outline-variant">
                       <button
@@ -3652,6 +3696,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                             featuresText: tier.features.join('\n'),
                             highlighted: Boolean(tier.highlighted),
                             active: tier.active,
+                            allowCustomMobileApp: Boolean(tier.allowCustomMobileApp),
                           })
                         }
                         className="px-2.5 py-1 rounded-lg border border-light-outline-variant font-label text-label-sm text-light-primary cursor-pointer"
@@ -3930,17 +3975,52 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         )}
 
         {activeNav === 'mobile-app' && (
-          <SchoolApkBuilderPanel
-            token={token}
-            schools={schools.map((s) => ({
-              id: s.id,
-              name: s.name,
-              subdomain: s.subdomain,
-              primaryColor: settingsDraft?.themeConfig?.primaryColor || '#0F766E',
-              logoUrl: settingsDraft?.logoUrl || '',
-            }))}
-            onAuthError={onAuthError}
-          />
+          <div className="flex flex-col gap-gutter-lg">
+            {(data?.appUpgradeRequests || []).length > 0 && (
+              <section className="bg-amber-50 border border-amber-200 rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-sm">
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <h2 className="font-title text-title-md text-amber-950">
+                    طلبات ترقية الباقة للحصول على تطبيق أندرويد خاص ({(data?.appUpgradeRequests || []).filter((r) => r.status === 'pending').length} قيد الانتظار)
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+                  {(data?.appUpgradeRequests || []).slice(0, 8).map((req) => (
+                    <div
+                      key={req.id}
+                      className="rounded-lg bg-white border border-amber-200 p-gutter-md flex flex-col gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-label text-label-md text-light-on-surface">
+                          {req.schoolName}
+                        </span>
+                        <span className="text-label-sm font-bold text-amber-800">
+                          الباقة: {req.currentPlan}
+                        </span>
+                      </div>
+                      <p className="font-body text-body-sm text-light-on-surface-variant">
+                        بواسطة: {req.requestedBy}
+                        {req.note ? ` · ${req.note}` : ''}
+                      </p>
+                      <span className="font-body text-label-sm text-light-outline">
+                        {new Date(req.createdAt).toLocaleDateString('ar-YE')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+            <SchoolApkBuilderPanel
+              token={token}
+              schools={schools.map((s) => ({
+                id: s.id,
+                name: s.name,
+                subdomain: s.subdomain,
+                primaryColor: settingsDraft?.themeConfig?.primaryColor || '#0F766E',
+                logoUrl: settingsDraft?.logoUrl || '',
+              }))}
+              onAuthError={onAuthError}
+            />
+          </div>
         )}
 
         {activeNav === 'reset-requests' && (
@@ -4353,6 +4433,30 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 
             <form onSubmit={(e) => void handleSaveSettings(e)} className="flex flex-col gap-gutter-lg">
             <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-lg shadow-sm flex flex-col gap-gutter-md">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <div>
+                  <h3 className="font-title text-title-md text-emerald-950">
+                    تفعيل / إلغاء التفاعلات والمؤثرات الصوتية للمنصة
+                  </h3>
+                  <p className="font-body text-body-sm text-emerald-800">
+                    عند الإلغاء تُكتم جميع نغمات النجاح والتصفيق والنطق الصوتي العربي في المنصة بالكامل.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer font-label text-label-md text-emerald-950">
+                  <input
+                    type="checkbox"
+                    checked={settingsDraft.globalSoundEnabled !== false}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        globalSoundEnabled: e.target.checked,
+                      })
+                    }
+                    className="h-5 w-5 rounded accent-emerald-700"
+                  />
+                  <span>{settingsDraft.globalSoundEnabled !== false ? 'مفعّلة' : 'مُلغاة'}</span>
+                </label>
+              </div>
               <h2 className="font-headline text-headline-sm text-light-on-surface border-b border-light-outline-variant pb-2">
                 1. الهوية السحابية والعام الدراسي وشريط الإعلانات
               </h2>
@@ -4871,6 +4975,75 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                   <option value="المؤسسية">المؤسسية</option>
                 </select>
               </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md">صلاحية تطبيق الأندرويد المستقل (استثناء خاص)</span>
+                <select
+                  value={(() => {
+                    const live = schools.find((s) => s.id === managedSchool.id) || managedSchool;
+                    if (live.allowCustomMobileAppOverride === true) return 'enable';
+                    if (live.allowCustomMobileAppOverride === false) return 'disable';
+                    return 'inherit';
+                  })()}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const override = val === 'enable' ? true : val === 'disable' ? false : null;
+                    void apiFetch<{ schools: School[] }>(
+                      `/api/owner/schools/${managedSchool.id}`,
+                      {
+                        method: 'PATCH',
+                        body: JSON.stringify({
+                          action: 'update-mobile-app-override',
+                          allowCustomMobileAppOverride: override,
+                        }),
+                      },
+                      token
+                    ).then((res) => {
+                      setData((prev) => (prev ? { ...prev, schools: res.schools } : prev));
+                      setNoticeText('تم تحديث صلاحية تطبيق الأندرويد لهذه المدرسة.');
+                    }).catch((err: unknown) => {
+                      setErrorBanner(err instanceof Error ? err.message : 'تعذر تحديث صلاحية تطبيق الأندرويد.');
+                    });
+                  }}
+                  className="px-gutter-md py-2.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest min-h-[42px]"
+                >
+                  <option value="inherit">تلقائي حسب باقة المدرسة</option>
+                  <option value="enable">تفعيل التطبيق الخاص (استثناء يدوي)</option>
+                  <option value="disable">قفل التطبيق الخاص (استثناء يدوي)</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-md">رابط تحميل تطبيق الأندرويد (APK) للمدرسة</span>
+                <input
+                  type="url"
+                  dir="ltr"
+                  defaultValue={
+                    schools.find((s) => s.id === managedSchool.id)?.androidApkUrl || ''
+                  }
+                  onBlur={(e) => {
+                    const url = e.target.value.trim();
+                    void apiFetch<{ schools: School[] }>(
+                      `/api/owner/schools/${managedSchool.id}`,
+                      {
+                        method: 'PATCH',
+                        body: JSON.stringify({
+                          action: 'update-apk-url',
+                          androidApkUrl: url,
+                        }),
+                      },
+                      token
+                    ).then((res) => {
+                      setData((prev) => (prev ? { ...prev, schools: res.schools } : prev));
+                      setNoticeText('تم حفظ رابط تطبيق الأندرويد.');
+                    }).catch((err: unknown) => {
+                      setErrorBanner(err instanceof Error ? err.message : 'تعذر حفظ رابط تطبيق الأندرويد.');
+                    });
+                  }}
+                  placeholder="https://example.com/school.apk"
+                  className="px-gutter-md py-2.5 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest min-h-[42px] text-right"
+                />
+              </label>
+
               <div className="flex justify-end">
                 <button
                   type="button"

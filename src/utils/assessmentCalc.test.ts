@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildThreeMonthGridBreakdown,
   calculateNetAssessment,
   computeCertificateSummary,
+  computeThreeMonthGridNet,
+  extractThreeMonthGridValues,
   getAnnualResultStatusAr,
   getAvailableSemestersForLookup,
   getSubjectRatingAr,
@@ -12,6 +15,7 @@ import {
   validateAssessmentBreakdown,
   validateFinalExamScore,
   validateManualAssessmentScore,
+  validateThreeMonthGridEntry,
 } from './assessmentCalc.ts';
 import type { EvaluatedSubject, TeacherScopeAssignment } from '../types.ts';
 
@@ -78,6 +82,149 @@ describe('Yemeni 3-Month Continuous Assessment Calculations', () => {
     );
   });
 
+  it('calculates three_month_grid (Exam 0-10 + Hw 0-5 across 3 months + Auto Att/Beh 0-5) with .5 rounding and 0..20 clamping', () => {
+    const perfect = computeThreeMonthGridNet({
+      m1Exam: 10,
+      m1Hw: 5,
+      m2Exam: 10,
+      m2Hw: 5,
+      m3Exam: 10,
+      m3Hw: 5,
+      autoAttBehavior: 5,
+    });
+    assert.equal(perfect.examAvgOutOf10, 10);
+    assert.equal(perfect.hwAvgOutOf5, 5);
+    assert.equal(perfect.netOutOf20, 20);
+
+    // .5 edge check: examAvg = (8+9+10)/3 = 9; hwAvg = (3+4+5)/3 = 4; autoAtt = 4.5 -> raw 17.5 -> 18
+    const halfRound = computeThreeMonthGridNet({
+      m1Exam: 8,
+      m1Hw: 3,
+      m2Exam: 9,
+      m2Hw: 4,
+      m3Exam: 10,
+      m3Hw: 5,
+      autoAttBehavior: 4.5,
+    });
+    assert.equal(halfRound.rawTotal, 17.5);
+    assert.equal(halfRound.netOutOf20, 18);
+
+    // Clamping out-of-range inputs cleanly
+    const clamped = computeThreeMonthGridNet({
+      m1Exam: 15,
+      m1Hw: 8,
+      m2Exam: 12,
+      m2Hw: 9,
+      m3Exam: 10,
+      m3Hw: 5,
+      autoAttBehavior: 7,
+    });
+    assert.equal(clamped.netOutOf20, 20);
+
+    // calculateNetAssessment integration with buildThreeMonthGridBreakdown
+    const breakdown = buildThreeMonthGridBreakdown({
+      m1Exam: 7,
+      m1Hw: 4,
+      m2Exam: 8,
+      m2Hw: 4,
+      m3Exam: 9,
+      m3Hw: 4,
+      autoAttBehavior: 4.5,
+    });
+    // examAvg = 8, hwAvg = 4, att = 4.5 -> 16.5 -> 17
+    assert.equal(calculateNetAssessment(breakdown), 17);
+  });
+
+  it('validates three_month_grid per-month Exam (0-10) and Homework (0-5) bounds strictly', () => {
+    const ok = validateThreeMonthGridEntry({
+      m1Exam: 9.5,
+      m1Hw: 4.5,
+      m2Exam: 10,
+      m2Hw: 5,
+      m3Exam: 0,
+      m3Hw: 0,
+      autoAttBehavior: 4.5,
+    });
+    assert.equal(ok.valid, true);
+
+    const badExam = validateThreeMonthGridEntry({
+      m1Exam: 10.5,
+      m1Hw: 4,
+      m2Exam: 8,
+      m2Hw: 4,
+      m3Exam: 8,
+      m3Hw: 4,
+    });
+    assert.equal(badExam.valid, false);
+    assert.ok(badExam.fieldErrors.m1Exam);
+
+    const badHw = validateThreeMonthGridEntry({
+      m1Exam: 8,
+      m1Hw: 4,
+      m2Exam: 8,
+      m2Hw: 5.5,
+      m3Exam: 8,
+      m3Hw: 4,
+    });
+    assert.equal(badHw.valid, false);
+    assert.ok(badHw.fieldErrors.m2Hw);
+
+    assert.equal(
+      validateAssessmentBreakdown({
+        mode: 'three_month_grid',
+        month1: 11,
+        month2: 8,
+        month3: 8,
+        homeworkMonth1: 4,
+        homeworkMonth2: 4,
+        homeworkMonth3: 4,
+        attendance: 4,
+      }).valid,
+      false
+    );
+  });
+
+  it('extracts three_month_grid values cleanly from new, legacy, and empty records', () => {
+    const direct = extractThreeMonthGridValues(
+      {
+        mode: 'three_month_grid',
+        month1: 8,
+        month2: 9,
+        month3: 10,
+        homeworkMonth1: 4,
+        homeworkMonth2: 4.5,
+        homeworkMonth3: 5,
+        attendance: 4.5,
+      },
+      17,
+      4
+    );
+    assert.equal(direct.m2Exam, 9);
+    assert.equal(direct.m2Hw, 4.5);
+
+    const fromLegacy = extractThreeMonthGridValues(
+      {
+        mode: 'exams_hw_att',
+        month1: 18,
+        month2: 16,
+        month3: 14,
+        homework: 4,
+        attendance: 5,
+      },
+      17,
+      4.5
+    );
+    assert.equal(fromLegacy.m1Exam, 9);
+    assert.equal(fromLegacy.m2Exam, 8);
+    assert.equal(fromLegacy.m3Exam, 7);
+    assert.equal(fromLegacy.m1Hw, 4);
+
+    const emptyRow = extractThreeMonthGridValues(undefined, 0, 4.5);
+    assert.equal(emptyRow.m1Exam, 0);
+    assert.equal(emptyRow.m1Hw, 0);
+    assert.equal(emptyRow.autoAttBehavior, 4.5);
+  });
+
   it('validates manual assessment (0-20) and final exam (0-30) bounds strictly', () => {
     assert.equal(validateManualAssessmentScore(20).valid, true);
     assert.equal(validateManualAssessmentScore(0).valid, true);
@@ -110,6 +257,7 @@ describe('Yemeni 3-Month Continuous Assessment Calculations', () => {
     );
   });
 });
+
 
 describe('Teacher Grade-Subject Pair Assignment Scoping', () => {
   const catalog = [

@@ -80,6 +80,8 @@ import type {
   AcademicPeriodLock,
   AcademicSemester,
   AccountStatus,
+  AppUpgradeRequest,
+  ArchivedStudentYearRecord,
   AssignmentItem,
   AttendanceLogEntry,
   AttendanceMode,
@@ -125,12 +127,20 @@ import type {
   SchoolSectionConfig,
   SchoolSettings,
   SecurityAuditEntry,
+  StaffAttendanceLog,
+  StaffAttendanceStatus,
+  StaffCompensationProfile,
+  StaffPayType,
+  StaffPayrollAdjustment,
+  StaffSalaryVoucher,
   StudentAdmissionType,
   StudentAttachment,
   StudentEnrollmentStatus,
   StudentFeePayment,
   StudentFinanceSummary,
   StudentRecord,
+  StudentTransferRequest,
+  SubjectGrade,
   SubjectScoreField,
   MonthlyAssessmentBreakdown,
   SubscriptionPlan,
@@ -149,6 +159,18 @@ import type {
   VirtualClassSession,
   VirtualClassStatus,
 } from './src/types.ts';
+import {
+  buildTransferQrPayload,
+  canSchoolUseCustomMobileApp,
+  computeMonthlyPayrollRow,
+  evaluateFinancialClearance,
+  evaluatePromotionCohort,
+  formatSalaryVoucherNumber,
+  formatTransferCertificateNumber,
+  normalizeAssessmentWeights,
+  normalizeIdCardTemplate,
+  studentHasGrades,
+} from './src/utils/schoolOperationsV2.ts';
 import {
   inferSchoolGovernorate,
   validateAdmissionPayload,
@@ -615,6 +637,12 @@ let homeworks: HomeworkItem[] = [
 let homeworkSubmissions: HomeworkSubmission[] = [];
 let studentAdmissions: StudentAdmissionApplication[] = [];
 let aiChatLeads: AIChatLead[] = [];
+let staffCompensationProfiles: StaffCompensationProfile[] = [];
+let staffAttendanceLogs: StaffAttendanceLog[] = [];
+let staffPayrollAdjustments: StaffPayrollAdjustment[] = [];
+let staffSalaryVouchers: StaffSalaryVoucher[] = [];
+let appUpgradeRequests: AppUpgradeRequest[] = [];
+let studentTransferRequests: StudentTransferRequest[] = [];
 let dailyDiaryEntries: DailyDiaryEntry[] = [
   {
     id: 'diary-seed-1',
@@ -1048,6 +1076,12 @@ function persistDatabaseSync() {
         studentAdmissions,
         aiChatLeads,
         dailyDiaryEntries,
+        staffCompensationProfiles,
+        staffAttendanceLogs,
+        staffPayrollAdjustments,
+        staffSalaryVouchers,
+        appUpgradeRequests,
+        studentTransferRequests,
         gradeFeeStructures,
         schoolPaymentMethods,
         studentFeePayments,
@@ -1332,6 +1366,24 @@ function loadDatabaseSync() {
     }
     if (Array.isArray(parsed.dailyDiaryEntries)) {
       dailyDiaryEntries = parsed.dailyDiaryEntries as DailyDiaryEntry[];
+    }
+    if (Array.isArray(parsed.staffCompensationProfiles)) {
+      staffCompensationProfiles = parsed.staffCompensationProfiles as StaffCompensationProfile[];
+    }
+    if (Array.isArray(parsed.staffAttendanceLogs)) {
+      staffAttendanceLogs = parsed.staffAttendanceLogs as StaffAttendanceLog[];
+    }
+    if (Array.isArray(parsed.staffPayrollAdjustments)) {
+      staffPayrollAdjustments = parsed.staffPayrollAdjustments as StaffPayrollAdjustment[];
+    }
+    if (Array.isArray(parsed.staffSalaryVouchers)) {
+      staffSalaryVouchers = parsed.staffSalaryVouchers as StaffSalaryVoucher[];
+    }
+    if (Array.isArray(parsed.appUpgradeRequests)) {
+      appUpgradeRequests = parsed.appUpgradeRequests as AppUpgradeRequest[];
+    }
+    if (Array.isArray(parsed.studentTransferRequests)) {
+      studentTransferRequests = parsed.studentTransferRequests as StudentTransferRequest[];
     }
     if (Array.isArray(parsed.gradeFeeStructures)) {
       const loadedFees = parsed.gradeFeeStructures as GradeFeeStructure[];
@@ -3022,6 +3074,7 @@ async function createServer() {
       showHomeLeaderboard: platformSettings.showHomeLeaderboard,
       allowPublicResultLookup: platformSettings.allowPublicResultLookup,
       allowCertificatePrinting: platformSettings.allowCertificatePrinting,
+      globalSoundEnabled: platformSettings.globalSoundEnabled !== false,
       trustStats:
         platformSettings.trustStats && platformSettings.trustStats.length > 0
           ? platformSettings.trustStats
@@ -3317,6 +3370,13 @@ async function createServer() {
         name: platformSettings.platformName,
         logoUrl: platformSettings.logoUrl || '',
       },
+      allowCustomMobileApp: canSchoolUseCustomMobileApp(matchedSchool, subscriptionPlans),
+      androidApkUrl:
+        canSchoolUseCustomMobileApp(matchedSchool, subscriptionPlans) &&
+        typeof matchedSchool.androidApkUrl === 'string' &&
+        matchedSchool.androidApkUrl.trim()
+          ? matchedSchool.androidApkUrl.trim()
+          : '',
     });
   });
 
@@ -5173,6 +5233,8 @@ async function createServer() {
       jitsiServerUrl: effectiveJitsiUrl,
       financeSummary: computeStudentFinanceSummary(studentRecord.schoolName, studentRecord),
       schoolLogoUrl: getSchoolHomepage(studentRecord.schoolName).logoUrl || '',
+      schoolSubdomain: schoolObj?.subdomain || '',
+      studentIdCardTemplate: normalizeIdCardTemplate(schoolSettings.studentIdCardTemplate),
       dailyDiaryEntries: dailyDiaryEntries
         .filter(
           (d) =>
@@ -5547,6 +5609,7 @@ async function createServer() {
       school: schoolObj,
       schoolSettings,
       schoolLogoUrl: schoolObj ? getSchoolHomepage(schoolObj.name).logoUrl || '' : '',
+      studentIdCardTemplate: normalizeIdCardTemplate(schoolSettings.studentIdCardTemplate),
       gradingRules: {
         ...getGradingRules(),
         allowCertificatePrinting:
@@ -5766,20 +5829,26 @@ async function createServer() {
         academicPeriodLocks: getSchoolPeriodLocksList(schoolObj.name),
         students: scopedStudents,
         attendance,
-        attendanceLogs: canManageAttendance
-          ? attendanceLogs
-              .filter((l) => l.schoolName === schoolObj.name)
-              .slice(0, 200)
-          : [],
-        dailyDiaryEntries: canManageAttendance
-          ? dailyDiaryEntries
-              .filter(
-                (d) =>
-                  d.schoolName === schoolObj.name &&
-                  scopedStudents.some((st) => st.seatNumber === d.seatNumber)
-              )
-              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          : [],
+        attendanceLogs:
+          canManageAttendance || canViewGrades || canEditAssessment
+            ? attendanceLogs
+                .filter((l) => l.schoolName === schoolObj.name)
+                .slice(0, 400)
+            : [],
+        dailyDiaryEntries:
+          canManageAttendance || canViewGrades || canEditAssessment
+            ? dailyDiaryEntries
+                .filter(
+                  (d) =>
+                    d.schoolName === schoolObj.name &&
+                    scopedStudents.some((st) => st.seatNumber === d.seatNumber)
+                )
+                .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            : [],
+        homeworks: homeworks.filter((h) => h.schoolName === schoolObj.name),
+        homeworkSubmissions: homeworkSubmissions.filter(
+          (sub) => sub.schoolName === schoolObj.name
+        ),
         slides: JITSI_SLIDES,
         gradingRules: getGradingRules(),
         lockTeacherGradeEntry: schoolSettings.lockTeacherGradeEntry,
@@ -6201,6 +6270,15 @@ async function createServer() {
       month3: Number(breakdownRaw.month3 ?? 0),
       homework: Number(breakdownRaw.homework ?? 0),
       attendance: Number(breakdownRaw.attendance ?? 0),
+      ...(breakdownRaw.homeworkMonth1 !== undefined
+        ? { homeworkMonth1: Number(breakdownRaw.homeworkMonth1 ?? 0) }
+        : {}),
+      ...(breakdownRaw.homeworkMonth2 !== undefined
+        ? { homeworkMonth2: Number(breakdownRaw.homeworkMonth2 ?? 0) }
+        : {}),
+      ...(breakdownRaw.homeworkMonth3 !== undefined
+        ? { homeworkMonth3: Number(breakdownRaw.homeworkMonth3 ?? 0) }
+        : {}),
     };
 
     const courseworkField =
@@ -6228,6 +6306,217 @@ async function createServer() {
     const activeYear = getActiveSchoolYearLabel(auth.schoolName);
     res.json({
       netScore,
+      students: students
+        .filter(
+          (s) =>
+            s.schoolName === auth.schoolName &&
+            s.academicYear === activeYear &&
+            isStudentAllowedForTeacher(s, scope)
+        )
+        .map((s) => projectStudentSubjectsForTeacher(s, scope)),
+    });
+  });
+
+  app.post('/api/teacher/assessment/bulk', requireAuth, requireRole('teacher'), (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const dbUser = users.find((u) => u.id === auth.uid);
+    const scope = dbUser?.teacherScope;
+    const teacherAllowedAssessment = Boolean(
+      dbUser && (scope?.canEditAssessment || computeUserCanManageGrades(dbUser))
+    );
+    if (!dbUser || !teacherAllowedAssessment) {
+      res.status(403).json({
+        error: 'لا تملك صلاحية رصد درجات المحصلة المستمرة لموادك المخصصة.',
+      });
+      return;
+    }
+
+    const schoolSettings = getSchoolSettings(auth.schoolName);
+    if (schoolSettings.lockTeacherGradeEntry) {
+      res.status(403).json({
+        error: 'تم قفل تعديل الدرجات للمعلمين من قبل مدير المدرسة للمراجعة النهائية.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const academicYear = typeof body.academicYear === 'string' ? body.academicYear.trim() : '';
+    const semester = typeof body.semester === 'string' ? body.semester.trim() : '';
+    const grade = typeof body.grade === 'string' ? body.grade.trim() : '';
+    const subjectId = typeof body.subjectId === 'string' ? body.subjectId.trim() : '';
+    const rawUpdates = body.updates;
+
+    if (
+      !academicYear ||
+      !grade ||
+      !subjectId ||
+      (semester !== 'الفصل الدراسي الأول' && semester !== 'الفصل الدراسي الثاني')
+    ) {
+      res.status(400).json({ error: 'بيانات العام الدراسي أو الفصل أو الصف أو المادة غير مكتملة.' });
+      return;
+    }
+
+    if (scope && !isTeacherAssignedPair(scope, grade, subjectId)) {
+      res.status(403).json({
+        error: 'غير مصرح لك برصد درجات هذه المادة في هذا الصف حسب مصفوفة التوزيع المعتمدة.',
+      });
+      return;
+    }
+
+    const lockState = getEffectivePeriodLock(auth.schoolName, academicYear, semester, grade);
+    if (lockState.isLocked) {
+      res.status(423).json({
+        error: 'عام دراسي معتمد ومغلق — لا يمكن التعديل.',
+        code: 'ACADEMIC_PERIOD_LOCKED',
+        academicYear,
+        semester,
+        grade,
+      });
+      return;
+    }
+
+    if (!Array.isArray(rawUpdates) || rawUpdates.length === 0) {
+      res.status(400).json({ error: 'لا توجد تعديلات درجات لحفظها.' });
+      return;
+    }
+
+    if (rawUpdates.length > 500) {
+      res.status(400).json({ error: 'عدد السجلات يتجاوز الحد المسموح به في الدفعة الواحدة.' });
+      return;
+    }
+
+    const catalogSubject = SUBJECT_CATALOG.find((s) => s.id === subjectId);
+    if (!catalogSubject) {
+      res.status(400).json({ error: 'المادة المحددة غير معروفة في دليل المواد.' });
+      return;
+    }
+
+    const validatedMap = new Map<
+      string,
+      { breakdown: MonthlyAssessmentBreakdown; netScore: number }
+    >();
+
+    for (const item of rawUpdates) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const seatNumber = typeof rec.seatNumber === 'string' ? rec.seatNumber.trim() : '';
+      const breakdownRaw = rec.breakdown as Partial<MonthlyAssessmentBreakdown> | undefined;
+
+      if (!seatNumber || !breakdownRaw || typeof breakdownRaw !== 'object') {
+        res.status(400).json({ error: 'بيانات الطالب أو تفاصيل درجات المحصلة غير صالحة.' });
+        return;
+      }
+
+      const targetStudent = students.find(
+        (st) =>
+          st.seatNumber === seatNumber &&
+          st.schoolName === auth.schoolName &&
+          st.academicYear === academicYear &&
+          st.grade === grade
+      );
+      if (!targetStudent) {
+        res.status(404).json({ error: `الطالب (${seatNumber}) غير موجود في هذا الصف.` });
+        return;
+      }
+      if (!isStudentAllowedForTeacher(targetStudent, scope)) {
+        res.status(403).json({
+          error: `الطالب (${seatNumber}) في صف أو شعبة غير مصرح لك برصد درجاتها.`,
+        });
+        return;
+      }
+
+      const check = validateAssessmentBreakdown(breakdownRaw);
+      if (!check.valid) {
+        res.status(400).json({
+          error: `جلوس ${seatNumber}: ${check.error || 'قيم المحصلة خارج النطاق المسموح.'}`,
+        });
+        return;
+      }
+
+      const netScore =
+        breakdownRaw.mode === 'manual'
+          ? validateManualAssessmentScore(rec.manualScore).score
+          : calculateNetAssessment(breakdownRaw, 0);
+
+      const cleanBreakdown: MonthlyAssessmentBreakdown = {
+        mode: breakdownRaw.mode!,
+        month1: Number(breakdownRaw.month1 ?? 0),
+        month2: Number(breakdownRaw.month2 ?? 0),
+        month3: Number(breakdownRaw.month3 ?? 0),
+        homework: Number(breakdownRaw.homework ?? 0),
+        attendance: Number(breakdownRaw.attendance ?? 0),
+        ...(breakdownRaw.homeworkMonth1 !== undefined
+          ? { homeworkMonth1: Number(breakdownRaw.homeworkMonth1 ?? 0) }
+          : {}),
+        ...(breakdownRaw.homeworkMonth2 !== undefined
+          ? { homeworkMonth2: Number(breakdownRaw.homeworkMonth2 ?? 0) }
+          : {}),
+        ...(breakdownRaw.homeworkMonth3 !== undefined
+          ? { homeworkMonth3: Number(breakdownRaw.homeworkMonth3 ?? 0) }
+          : {}),
+      };
+
+      validatedMap.set(seatNumber, { breakdown: cleanBreakdown, netScore });
+    }
+
+    if (validatedMap.size === 0) {
+      res.status(400).json({ error: 'لم يتم العثور على تعديلات صالحة للحفظ.' });
+      return;
+    }
+
+    const courseworkField =
+      semester === 'الفصل الدراسي الأول' ? 'term1Coursework' : 'term2Coursework';
+    const assessmentField =
+      semester === 'الفصل الدراسي الأول' ? 'term1Assessment' : 'term2Assessment';
+
+    let updatedCount = 0;
+    students = students.map((st) => {
+      if (
+        st.schoolName !== auth.schoolName ||
+        st.academicYear !== academicYear ||
+        st.grade !== grade
+      ) {
+        return st;
+      }
+      const entry = validatedMap.get(st.seatNumber);
+      if (!entry) return st;
+
+      updatedCount += 1;
+      const hasSubj = st.subjects.some((subj) => subj.id === subjectId);
+      const nextSubjects = hasSubj
+        ? st.subjects.map((subj) =>
+            subj.id === subjectId
+              ? {
+                  ...subj,
+                  [courseworkField]: entry.netScore,
+                  [assessmentField]: entry.breakdown,
+                }
+              : subj
+          )
+        : [
+            ...st.subjects,
+            {
+              id: catalogSubject.id,
+              name: catalogSubject.name,
+              term1Coursework: semester === 'الفصل الدراسي الأول' ? entry.netScore : 0,
+              term1Exam: 0,
+              term2Coursework: semester === 'الفصل الدراسي الثاني' ? entry.netScore : 0,
+              term2Exam: 0,
+              [assessmentField]: entry.breakdown,
+            },
+          ];
+
+      return {
+        ...st,
+        subjects: nextSubjects,
+        gradesPending: nextSubjects.length === 0,
+      };
+    });
+
+    persistDatabaseSync();
+    const activeYear = getActiveSchoolYearLabel(auth.schoolName);
+    res.json({
+      updatedCount,
       students: students
         .filter(
           (s) =>
@@ -6521,6 +6810,10 @@ async function createServer() {
         dailyDiaryEntries: dailyDiaryEntries
           .filter((d) => d.schoolName === schoolObj.name)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        homeworks: homeworks.filter((h) => h.schoolName === schoolObj.name),
+        homeworkSubmissions: homeworkSubmissions.filter(
+          (sub) => sub.schoolName === schoolObj.name
+        ),
         parentNotices: schoolNotices,
         leaderboards,
         securityAuditLogs: schoolAudit,
@@ -6532,6 +6825,11 @@ async function createServer() {
         currentPermissions: auth.permissions,
         canManageGrades: computeUserCanManageGrades(dbUser),
         biometricRegistered: Boolean(dbUser?.biometricCredential),
+        allowCustomMobileApp: canSchoolUseCustomMobileApp(schoolObj, subscriptionPlans),
+        androidApkUrl: schoolObj.androidApkUrl || '',
+        transferRequestsCount: studentTransferRequests.filter(
+          (r) => r.schoolName === schoolObj.name && r.status === 'pending'
+        ).length,
       });
     }
   );
@@ -6638,6 +6936,14 @@ async function createServer() {
           body.attendanceMode !== undefined
             ? sanitizeAttendanceMode(body.attendanceMode)
             : sanitizeAttendanceMode(current.attendanceMode),
+        continuousAssessmentWeights:
+          body.continuousAssessmentWeights !== undefined
+            ? normalizeAssessmentWeights(body.continuousAssessmentWeights)
+            : current.continuousAssessmentWeights,
+        studentIdCardTemplate:
+          body.studentIdCardTemplate !== undefined
+            ? normalizeIdCardTemplate(body.studentIdCardTemplate)
+            : current.studentIdCardTemplate,
         aiChatSettings: current.aiChatSettings,
       };
 
@@ -6653,6 +6959,48 @@ async function createServer() {
         severity: 'info',
       });
       res.json({ schoolSettings: updated, jitsiServerUrl: getEffectiveJitsiUrl(schoolName) });
+    }
+  );
+
+  // Persist school-specific Continuous Assessment weights (default 10+4+3+3=20)
+  app.patch(
+    '/api/principal/assessment-weights',
+    requireAuth,
+    requireRole('principal', 'control'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const current = getSchoolSettings(schoolName);
+      const weights = normalizeAssessmentWeights(
+        req.body?.weights as Partial<SchoolSettings['continuousAssessmentWeights']> | undefined
+      );
+      const updated: SchoolSettings = {
+        ...current,
+        continuousAssessmentWeights: weights,
+      };
+      schoolSettingsMap[schoolName] = updated;
+      persistDatabaseSync();
+      res.json({ continuousAssessmentWeights: weights, schoolSettings: updated });
+    }
+  );
+
+  // Persist Smart Student ID Card visual template for the school
+  app.patch(
+    '/api/principal/id-card-template',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const current = getSchoolSettings(schoolName);
+      const tpl = normalizeIdCardTemplate(
+        req.body?.template as Partial<SchoolSettings['studentIdCardTemplate']> | undefined
+      );
+      const updated: SchoolSettings = {
+        ...current,
+        studentIdCardTemplate: tpl,
+      };
+      schoolSettingsMap[schoolName] = updated;
+      persistDatabaseSync();
+      res.json({ studentIdCardTemplate: tpl, schoolSettings: updated });
     }
   );
 
@@ -7379,6 +7727,936 @@ async function createServer() {
     }
   );
 
+  // =========================
+  // Principal HR, Staff Attendance & Monthly Payroll Routes (YER)
+  // =========================
+  const VALID_STAFF_ROLES: UserRole[] = ['teacher', 'supervisor', 'control', 'principal'];
+  const VALID_STAFF_ATT_STATUSES: StaffAttendanceStatus[] = [
+    'حاضر',
+    'تأخر',
+    'إجازة بعذر',
+    'غياب بدون عذر',
+  ];
+
+  const getSchoolStaffUsers = (schoolName: string) =>
+    users.filter(
+      (u) => u.schoolName === schoolName && VALID_STAFF_ROLES.includes(u.role) && u.status !== 'suspended'
+    );
+
+  const ensureStaffProfiles = (schoolName: string): StaffCompensationProfile[] => {
+    const staffUsers = getSchoolStaffUsers(schoolName);
+    let added = false;
+    for (const u of staffUsers) {
+      if (!staffCompensationProfiles.some((p) => p.schoolName === schoolName && p.staffId === u.id)) {
+        const defaultMonthly =
+          u.role === 'principal'
+            ? 250000
+            : u.role === 'supervisor' || u.role === 'control'
+              ? 180000
+              : 140000;
+        staffCompensationProfiles.push({
+          staffId: u.id,
+          schoolName,
+          staffName: u.name,
+          roleTitle: u.title || (u.role === 'teacher' ? 'معلم' : u.role === 'supervisor' ? 'مشرف' : u.role === 'control' ? 'كنترول' : 'مدير المدرسة'),
+          roleKey: u.role,
+          phone: u.phone,
+          payType: 'fixed_monthly',
+          baseMonthlySalaryYer: defaultMonthly,
+          hourlyOrClassRateYer: 3500,
+          standardClassesPerMonth: 40,
+          overtimeRateYer: 3500,
+          absenceDeductionPerDayYer: Math.round(defaultMonthly / 30),
+          updatedAt: new Date().toISOString(),
+        });
+        added = true;
+      }
+    }
+    if (added) persistDatabaseSync();
+    return staffCompensationProfiles.filter((p) => p.schoolName === schoolName);
+  };
+
+  app.get(
+    '/api/principal/hr',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const monthRaw = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+      const month = /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : new Date().toISOString().slice(0, 7);
+      const profiles = ensureStaffProfiles(schoolName);
+      const schoolLogs = staffAttendanceLogs.filter((l) => l.schoolName === schoolName);
+      const schoolAdjustments = staffPayrollAdjustments.filter((a) => a.schoolName === schoolName);
+      const schoolVouchers = staffSalaryVouchers.filter((v) => v.schoolName === schoolName);
+
+      const payrollRows = profiles.map((profile) => {
+        const adj = schoolAdjustments.find((a) => a.staffId === profile.staffId && a.month === month);
+        const calc = computeMonthlyPayrollRow({
+          profile,
+          month,
+          attendanceLogs: schoolLogs,
+          adjustment: adj,
+        });
+        const existingVoucher = schoolVouchers.find(
+          (v) => v.staffId === profile.staffId && v.month === month
+        );
+        return {
+          ...calc,
+          adjustment: adj || null,
+          voucher: existingVoucher || null,
+        };
+      });
+
+      res.json({
+        month,
+        profiles,
+        attendanceLogs: schoolLogs.slice(0, 500),
+        adjustments: schoolAdjustments,
+        payrollRows,
+        vouchers: schoolVouchers,
+      });
+    }
+  );
+
+  app.put(
+    '/api/principal/hr/compensation/:staffId',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const staffId = String(req.params.staffId || '').trim();
+      ensureStaffProfiles(schoolName);
+      const idx = staffCompensationProfiles.findIndex(
+        (p) => p.schoolName === schoolName && p.staffId === staffId
+      );
+      if (idx === -1) {
+        res.status(404).json({ error: 'لم يتم العثور على الموظف ضمن هذه المدرسة.' });
+        return;
+      }
+      const body = (req.body || {}) as Record<string, unknown>;
+      const payType: StaffPayType =
+        body.payType === 'hourly_class' ? 'hourly_class' : 'fixed_monthly';
+      const clampMoney = (val: unknown, fallback: number) => {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 0) return fallback;
+        return Math.min(50_000_000, Math.round(n));
+      };
+      const prev = staffCompensationProfiles[idx];
+      const baseMonthlySalaryYer = clampMoney(body.baseMonthlySalaryYer, prev.baseMonthlySalaryYer);
+      const hourlyOrClassRateYer = clampMoney(body.hourlyOrClassRateYer, prev.hourlyOrClassRateYer);
+      const standardClassesPerMonth = Math.max(
+        0,
+        Math.min(300, Math.round(Number(body.standardClassesPerMonth ?? prev.standardClassesPerMonth) || 0))
+      );
+      const overtimeRateYer = clampMoney(body.overtimeRateYer, prev.overtimeRateYer);
+      const absenceDeductionPerDayYer = clampMoney(
+        body.absenceDeductionPerDayYer,
+        payType === 'fixed_monthly' ? Math.round(baseMonthlySalaryYer / 30) : prev.absenceDeductionPerDayYer
+      );
+      const phone =
+        typeof body.phone === 'string' ? body.phone.trim().slice(0, 30) : prev.phone;
+
+      staffCompensationProfiles[idx] = {
+        ...prev,
+        payType,
+        baseMonthlySalaryYer,
+        hourlyOrClassRateYer,
+        standardClassesPerMonth,
+        overtimeRateYer,
+        absenceDeductionPerDayYer,
+        phone,
+        updatedAt: new Date().toISOString(),
+      };
+      persistDatabaseSync();
+      res.json({ profile: staffCompensationProfiles[idx] });
+    }
+  );
+
+  app.post(
+    '/api/principal/hr/attendance',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      ensureStaffProfiles(schoolName);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const staffId = typeof body.staffId === 'string' ? body.staffId.trim() : '';
+      const dateRaw = typeof body.date === 'string' ? body.date.trim() : '';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : new Date().toISOString().slice(0, 10);
+      const statusRaw = typeof body.status === 'string' ? body.status.trim() : '';
+      if (!VALID_STAFF_ATT_STATUSES.includes(statusRaw as StaffAttendanceStatus)) {
+        res.status(400).json({ error: 'حالة الحضور غير صالحة.' });
+        return;
+      }
+      const status = statusRaw as StaffAttendanceStatus;
+
+      const profile = staffCompensationProfiles.find(
+        (p) => p.schoolName === schoolName && (p.staffId === staffId || p.staffName === staffId)
+      );
+      if (!profile) {
+        res.status(404).json({ error: 'لم يتم العثور على الموظف في المدرسة.' });
+        return;
+      }
+
+      const methodTag = body.method === 'qr_scan' ? 'تحضير بالمسح السريع (QR)' : '';
+      const rawNote = typeof body.note === 'string' ? body.note.trim().slice(0, 160) : '';
+      const note = [methodTag, rawNote].filter(Boolean).join(' — ') || undefined;
+      const checkInTime =
+        typeof body.checkInTime === 'string' && body.checkInTime.trim()
+          ? body.checkInTime.trim().slice(0, 16)
+          : new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+      const existingIdx = staffAttendanceLogs.findIndex(
+        (l) => l.schoolName === schoolName && l.staffId === profile.staffId && l.date === date
+      );
+      const entry: StaffAttendanceLog = {
+        id: existingIdx >= 0 ? staffAttendanceLogs[existingIdx].id : `satt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        schoolName,
+        staffId: profile.staffId,
+        staffName: profile.staffName,
+        date,
+        status,
+        checkInTime: status === 'غياب بدون عذر' || status === 'إجازة بعذر' ? undefined : checkInTime,
+        note,
+        recordedBy: req.auth!.name || 'مدير المدرسة',
+        createdAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) {
+        staffAttendanceLogs[existingIdx] = entry;
+      } else {
+        staffAttendanceLogs.unshift(entry);
+      }
+      persistDatabaseSync();
+      res.json({ log: entry });
+    }
+  );
+
+  app.put(
+    '/api/principal/hr/adjustments',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      ensureStaffProfiles(schoolName);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const staffId = typeof body.staffId === 'string' ? body.staffId.trim() : '';
+      const monthRaw = typeof body.month === 'string' ? body.month.trim() : '';
+      if (!/^\d{4}-\d{2}$/.test(monthRaw)) {
+        res.status(400).json({ error: 'صيغة الشهر غير صحيحة (YYYY-MM).' });
+        return;
+      }
+      const profile = staffCompensationProfiles.find(
+        (p) => p.schoolName === schoolName && p.staffId === staffId
+      );
+      if (!profile) {
+        res.status(404).json({ error: 'الموظف غير مسجل ضمن المدرسة.' });
+        return;
+      }
+      const clampNonNeg = (val: unknown, max: number) => {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 0) return 0;
+        return Math.min(max, Math.round(n * 100) / 100);
+      };
+      const existingIdx = staffPayrollAdjustments.findIndex(
+        (a) => a.schoolName === schoolName && a.staffId === staffId && a.month === monthRaw
+      );
+      const adj: StaffPayrollAdjustment = {
+        id: existingIdx >= 0 ? staffPayrollAdjustments[existingIdx].id : `sadj-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        schoolName,
+        staffId,
+        month: monthRaw,
+        extraClassesCount: clampNonNeg(body.extraClassesCount, 300),
+        bonusesYer: Math.round(clampNonNeg(body.bonusesYer, 50_000_000)),
+        advancesLoansYer: Math.round(clampNonNeg(body.advancesLoansYer, 50_000_000)),
+        manualDeductionYer: Math.round(clampNonNeg(body.manualDeductionYer, 50_000_000)),
+        note: typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : typeof body.note === 'string' ? body.note.trim().slice(0, 240) : undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) {
+        staffPayrollAdjustments[existingIdx] = adj;
+      } else {
+        staffPayrollAdjustments.push(adj);
+      }
+      persistDatabaseSync();
+      res.json({ adjustment: adj });
+    }
+  );
+
+  app.post(
+    '/api/principal/hr/disburse',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      ensureStaffProfiles(schoolName);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const staffId = typeof body.staffId === 'string' ? body.staffId.trim() : '';
+      const monthRaw = typeof body.month === 'string' ? body.month.trim() : '';
+      if (!/^\d{4}-\d{2}$/.test(monthRaw)) {
+        res.status(400).json({ error: 'صيغة الشهر غير صحيحة (YYYY-MM).' });
+        return;
+      }
+      const profile = staffCompensationProfiles.find(
+        (p) => p.schoolName === schoolName && p.staffId === staffId
+      );
+      if (!profile) {
+        res.status(404).json({ error: 'الموظف غير مسجل ضمن المدرسة.' });
+        return;
+      }
+
+      const validMethods = ['نقدي (صندوق المدرسة)', 'تحويل بنكي', 'محفظة إلكترونية'] as const;
+      const paymentMethod = validMethods.includes(body.paymentMethod as (typeof validMethods)[number])
+        ? (body.paymentMethod as (typeof validMethods)[number])
+        : 'نقدي (صندوق المدرسة)';
+
+      const schoolLogs = staffAttendanceLogs.filter((l) => l.schoolName === schoolName);
+      const adj = staffPayrollAdjustments.find(
+        (a) => a.schoolName === schoolName && a.staffId === staffId && a.month === monthRaw
+      );
+      const calc = computeMonthlyPayrollRow({
+        profile,
+        month: monthRaw,
+        attendanceLogs: schoolLogs,
+        adjustment: adj,
+      });
+
+      const schoolYear = Number(monthRaw.slice(0, 4)) || new Date().getUTCFullYear();
+      const existingVoucherCount = staffSalaryVouchers.filter(
+        (v) => v.schoolName === schoolName && v.voucherNumber.startsWith(`SAL-${schoolYear}-`)
+      ).length;
+      const voucherNumber = formatSalaryVoucherNumber(existingVoucherCount + 1, schoolYear);
+
+      const voucher: StaffSalaryVoucher = {
+        id: `svch-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        voucherNumber,
+        schoolName,
+        staffId: profile.staffId,
+        staffName: profile.staffName,
+        roleTitle: profile.roleTitle,
+        staffPhone: profile.phone,
+        month: monthRaw,
+        payType: profile.payType,
+        baseSalaryYer: calc.baseSalaryYer,
+        overtimeAmountYer: calc.overtimeAmountYer,
+        bonusesYer: calc.bonusesYer,
+        absenceDeductionYer: calc.absenceDeductionYer,
+        advancesLoansYer: calc.advancesLoansYer,
+        manualDeductionYer: calc.manualDeductionYer,
+        netPaidYer: calc.netPayableYer,
+        paymentMethod,
+        issuedAt: new Date().toISOString().slice(0, 10),
+        issuedBy: req.auth!.name || 'مدير المدرسة',
+        note: typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : typeof body.note === 'string' ? body.note.trim().slice(0, 240) : undefined,
+      };
+      // Replace any previous draft/same-month voucher cleanly? Keep historical if unique; replace same staff+month to prevent double disbursement
+      const dupIdx = staffSalaryVouchers.findIndex(
+        (v) => v.schoolName === schoolName && v.staffId === staffId && v.month === monthRaw
+      );
+      if (dupIdx >= 0) {
+        staffSalaryVouchers[dupIdx] = { ...voucher, voucherNumber: staffSalaryVouchers[dupIdx].voucherNumber };
+        persistDatabaseSync();
+        res.json({ voucher: staffSalaryVouchers[dupIdx], alreadyExisted: true });
+        return;
+      }
+      staffSalaryVouchers.unshift(voucher);
+      persistDatabaseSync();
+      res.status(201).json({ voucher });
+    }
+  );
+
+  // =========================
+  // Principal Conditional End-of-Year Promotion Routes
+  // =========================
+  app.post(
+    '/api/principal/promotion/preview',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const completedAcademicYear =
+        typeof body.completedAcademicYear === 'string' ? body.completedAcademicYear.trim() : '';
+      const sourceGrade = typeof body.sourceGrade === 'string' ? body.sourceGrade.trim() : '';
+      if (!completedAcademicYear || !sourceGrade) {
+        res.status(400).json({ error: 'يرجى تحديد العام الدراسي المنتهي والصف الحالي.' });
+        return;
+      }
+      const schoolStudents = students.filter((s) => s.schoolName === schoolName);
+      const preview = evaluatePromotionCohort({
+        students: schoolStudents,
+        completedAcademicYear,
+        sourceGrade,
+        termPassThreshold: getGradingRules().termPassThreshold,
+      });
+      res.json({
+        completedAcademicYear,
+        sourceGrade,
+        total: preview.length,
+        eligibleCount: preview.filter((p) => p.eligible).length,
+        retainedCount: preview.filter((p) => !p.eligible).length,
+        items: preview,
+      });
+    }
+  );
+
+  app.post(
+    '/api/principal/promotion/execute',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const completedAcademicYear =
+        typeof body.completedAcademicYear === 'string' ? body.completedAcademicYear.trim() : '';
+      const sourceGrade = typeof body.sourceGrade === 'string' ? body.sourceGrade.trim() : '';
+      const targetGrade = typeof body.targetGrade === 'string' ? body.targetGrade.trim() : '';
+      const newAcademicYear =
+        typeof body.newAcademicYear === 'string' ? body.newAcademicYear.trim() : '';
+      if (!completedAcademicYear || !sourceGrade || !targetGrade || !newAcademicYear) {
+        res.status(400).json({ error: 'يرجى استكمال جميع حقول الترحيل.' });
+        return;
+      }
+      if (completedAcademicYear === newAcademicYear) {
+        res.status(400).json({ error: 'يجب أن يختلف العام الدراسي الجديد عن العام المنتهي.' });
+        return;
+      }
+
+      const schoolStudents = students.filter((s) => s.schoolName === schoolName);
+      const preview = evaluatePromotionCohort({
+        students: schoolStudents,
+        completedAcademicYear,
+        sourceGrade,
+        termPassThreshold: getGradingRules().termPassThreshold,
+      });
+      if (preview.length === 0) {
+        res.status(404).json({ error: 'لا يوجد طلاب في هذا الصف والعام الدراسي.' });
+        return;
+      }
+
+      const previewBySeat = new Map(preview.map((p) => [p.seatNumber, p]));
+      const archivedAt = new Date().toISOString();
+      const promotedStudents: Array<{ seatNumber: string; name: string; percentage: number }> = [];
+      const retainedStudents: Array<{
+        seatNumber: string;
+        name: string;
+        percentage: number;
+        failedSubjects: string[];
+        reasonAr: string;
+      }> = [];
+
+      students = students.map((st) => {
+        if (
+          st.schoolName !== schoolName ||
+          st.academicYear !== completedAcademicYear ||
+          st.grade !== sourceGrade
+        ) {
+          return st;
+        }
+        const evalItem = previewBySeat.get(st.seatNumber);
+        if (!evalItem) return st;
+
+        const totalScore = st.subjects.reduce(
+          (sum, s) =>
+            sum +
+            (Number(s.term1Coursework) || 0) +
+            (Number(s.term1Exam) || 0) +
+            (Number(s.term2Coursework) || 0) +
+            (Number(s.term2Exam) || 0),
+          0
+        );
+        const maxScore = st.subjects.length * 100;
+        const snapshot: ArchivedStudentYearRecord = {
+          id: `arc-${st.seatNumber}-${Date.now()}`,
+          seatNumber: st.seatNumber,
+          academicYear: completedAcademicYear,
+          grade: sourceGrade,
+          classSection: st.classSection,
+          status: evalItem.eligible ? 'promoted' : 'retained',
+          targetGrade: evalItem.eligible ? targetGrade : sourceGrade,
+          targetAcademicYear: newAcademicYear,
+          totalScore,
+          maxScore,
+          percentage: evalItem.percentage,
+          failedSubjects: evalItem.failedSubjects,
+          subjects: structuredClone(st.subjects),
+          archivedAt,
+          archivedBy: req.auth!.name || 'مدير المدرسة',
+        };
+        const prevArchive = Array.isArray(st.archivedYearRecords) ? st.archivedYearRecords : [];
+        const nextArchive = [...prevArchive, snapshot];
+
+        if (evalItem.eligible) {
+          promotedStudents.push({
+            seatNumber: st.seatNumber,
+            name: st.name,
+            percentage: evalItem.percentage,
+          });
+          return {
+            ...st,
+            grade: targetGrade,
+            academicYear: newAcademicYear,
+            gradesPending: true,
+            subjects: [],
+            archivedYearRecords: nextArchive,
+          };
+        } else {
+          retainedStudents.push({
+            seatNumber: st.seatNumber,
+            name: st.name,
+            percentage: evalItem.percentage,
+            failedSubjects: evalItem.failedSubjects,
+            reasonAr: evalItem.reasonAr,
+          });
+          return {
+            ...st,
+            academicYear: newAcademicYear,
+            gradesPending: true,
+            subjects: [],
+            archivedYearRecords: nextArchive,
+          };
+        }
+      });
+
+      // Ensure school academic years list contains the new academic year
+      const schoolYears = schoolAcademicYears.filter((y) => y.schoolName === schoolName);
+      if (!schoolYears.some((y) => y.label === newAcademicYear)) {
+        schoolAcademicYears.push({
+          id: `yr-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          schoolName,
+          label: newAcademicYear,
+          startDate: `${newAcademicYear.slice(0, 4)}-09-01`,
+          endDate: `${newAcademicYear.slice(-4)}-06-15`,
+          isActive: false,
+          status: 'قادم',
+          isPublished: false,
+          isLocked: false,
+        });
+      }
+
+      persistDatabaseSync();
+      res.json({
+        completedAcademicYear,
+        newAcademicYear,
+        sourceGrade,
+        targetGrade,
+        promotedCount: promotedStudents.length,
+        retainedCount: retainedStudents.length,
+        promotedStudents,
+        retainedStudents,
+        executedAt: archivedAt,
+      });
+    }
+  );
+
+  // =========================
+  // Mobile App Gating & Upgrade Request Routes
+  // =========================
+  app.post(
+    '/api/principal/app-upgrade-request',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolObj = schools.find((s) => s.name === req.auth!.schoolName);
+      if (!schoolObj) {
+        res.status(404).json({ error: 'المدرسة غير موجودة.' });
+        return;
+      }
+      const note =
+        typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) : undefined;
+      const existingPending = appUpgradeRequests.find(
+        (r) => r.schoolId === schoolObj.id && r.status === 'pending'
+      );
+      if (existingPending) {
+        res.json({ request: existingPending, alreadyPending: true });
+        return;
+      }
+      const created: AppUpgradeRequest = {
+        id: `upg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        schoolId: schoolObj.id,
+        schoolName: schoolObj.name,
+        currentPlan: schoolObj.plan,
+        requestedBy: req.auth!.name || 'مدير المدرسة',
+        note,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      appUpgradeRequests.unshift(created);
+      addSecurityAudit({
+        scope: 'platform',
+        actorIdentifier: req.auth!.email,
+        actorRole: 'principal',
+        action: 'طلب ترقية باقة للحصول على تطبيق أندرويد مستقل',
+        detail: `${schoolObj.name} (${schoolObj.plan})`,
+        severity: 'info',
+      });
+      persistDatabaseSync();
+      res.status(201).json({ request: created });
+    }
+  );
+
+  app.patch(
+    '/api/principal/mobile-app-url',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolObj = schools.find((s) => s.name === req.auth!.schoolName);
+      if (!schoolObj) {
+        res.status(404).json({ error: 'المدرسة غير موجودة.' });
+        return;
+      }
+      if (!canSchoolUseCustomMobileApp(schoolObj, subscriptionPlans)) {
+        res.status(403).json({
+          error: 'باقتك الحالية لا تشمل تطبيق أندرويد خاص بالمدرسة. يرجى ترقية الباقة.',
+        });
+        return;
+      }
+      const rawUrl = typeof req.body?.androidApkUrl === 'string' ? req.body.androidApkUrl.trim() : '';
+      if (rawUrl && !/^https?:\/\//i.test(rawUrl) && !rawUrl.startsWith('/')) {
+        res.status(400).json({ error: 'يرجى إدخال رابط تنزيل APK صالح يبدأ بـ https:// أو http://.' });
+        return;
+      }
+      schools = schools.map((s) =>
+        s.id === schoolObj.id ? { ...s, androidApkUrl: rawUrl.slice(0, 500) } : s
+      );
+      persistDatabaseSync();
+      res.json({ androidApkUrl: rawUrl.slice(0, 500) });
+    }
+  );
+
+  // =========================
+  // Student Transfer & Financial Clearance System Routes
+  // =========================
+  app.get('/api/schools/transfer-targets', requireAuth, (req: AuthenticatedRequest, res) => {
+    const activeTargets = schools
+      .filter((s) => s.status === 'active' && s.name !== req.auth!.schoolName)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        subdomain: s.subdomain,
+      }));
+    res.json({ schools: activeTargets });
+  });
+
+  const getAuthorizedSeatsForUser = (auth: AuthSession): string[] => {
+    if (auth.role === 'student') {
+      const seatSet = new Set<string>();
+      if (auth.academicId) seatSet.add(auth.academicId);
+      const st = students.find(
+        (s) => s.schoolName === auth.schoolName && s.seatNumber === auth.academicId
+      );
+      if (st) seatSet.add(st.seatNumber);
+      return Array.from(seatSet);
+    }
+    if (auth.role === 'parent') {
+      const dbUser = users.find(
+        (u) => (u.email || '').toLowerCase() === (auth.email || '').toLowerCase()
+      );
+      const seatSet = new Set<string>();
+      if (dbUser?.linkedSeatNumbers) {
+        dbUser.linkedSeatNumbers.forEach((s) => seatSet.add(s));
+      }
+      if (auth.linkedSeatNumbers) {
+        auth.linkedSeatNumbers.forEach((s) => seatSet.add(s));
+      }
+      // Fallback: match guardian email/phone in same school
+      students
+        .filter(
+          (st) =>
+            st.schoolName === auth.schoolName &&
+            ((auth.email && st.guardian?.email?.toLowerCase() === auth.email.toLowerCase()) ||
+              (dbUser?.phone && st.guardian?.phone === dbUser.phone))
+        )
+        .forEach((st) => seatSet.add(st.seatNumber));
+      return Array.from(seatSet);
+    }
+    return [];
+  };
+
+  app.get(
+    '/api/student/transfer-requests',
+    requireAuth,
+    requireRole('student', 'parent'),
+    (req: AuthenticatedRequest, res) => {
+      const allowedSeats = new Set(getAuthorizedSeatsForUser(req.auth!));
+      const mine = studentTransferRequests.filter(
+        (r) => r.schoolName === req.auth!.schoolName && allowedSeats.has(r.studentSeatNumber)
+      );
+      res.json({ requests: mine });
+    }
+  );
+
+  app.post(
+    '/api/student/transfer-request',
+    requireAuth,
+    requireRole('student', 'parent'),
+    (req: AuthenticatedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const allowedSeats = new Set(getAuthorizedSeatsForUser(req.auth!));
+      const seatNumberRaw =
+        typeof body.seatNumber === 'string' && body.seatNumber.trim()
+          ? body.seatNumber.trim()
+          : Array.from(allowedSeats)[0] || '';
+      if (!seatNumberRaw || !allowedSeats.has(seatNumberRaw)) {
+        res.status(403).json({ error: 'لا تملك صلاحية تقديم طلب نقل لهذا الطالب.' });
+        return;
+      }
+      const studentObj = students.find(
+        (s) => s.schoolName === req.auth!.schoolName && s.seatNumber === seatNumberRaw
+      );
+      if (!studentObj) {
+        res.status(404).json({ error: 'سجل الطالب غير موجود.' });
+        return;
+      }
+      const targetSchoolType = body.targetSchoolType === 'najah' ? 'najah' : 'external';
+      const targetSchoolName =
+        typeof body.targetSchoolName === 'string' ? body.targetSchoolName.trim().slice(0, 140) : '';
+      const academicYear =
+        typeof body.academicYear === 'string' && body.academicYear.trim()
+          ? body.academicYear.trim().slice(0, 32)
+          : studentObj.academicYear;
+      const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 400) : '';
+      if (!targetSchoolName) {
+        res.status(400).json({ error: 'يرجى تحديد المدرسة المنقول إليها.' });
+        return;
+      }
+      if (!reason) {
+        res.status(400).json({ error: 'يرجى توضيح سبب النقل.' });
+        return;
+      }
+
+      const existingPending = studentTransferRequests.find(
+        (r) =>
+          r.schoolName === studentObj.schoolName &&
+          r.studentSeatNumber === studentObj.seatNumber &&
+          r.status === 'pending'
+      );
+      if (existingPending) {
+        res.status(409).json({
+          error: 'يوجد طلب نقل قيد المراجعة بالفعل لهذا الطالب.',
+          request: existingPending,
+        });
+        return;
+      }
+
+      const fin = computeStudentFinanceSummary(studentObj.schoolName, studentObj);
+      const hasGrades = studentHasGrades(studentObj);
+      const totalScore = hasGrades
+        ? studentObj.subjects.reduce(
+            (acc, s) =>
+              acc +
+              (Number(s.term1Coursework) || 0) +
+              (Number(s.term1Exam) || 0) +
+              (Number(s.term2Coursework) || 0) +
+              (Number(s.term2Exam) || 0),
+            0
+          )
+        : 0;
+      const maxScore = hasGrades ? studentObj.subjects.length * 100 : 0;
+      const percentage = maxScore > 0 ? Number(((totalScore / maxScore) * 100).toFixed(1)) : 0;
+
+      const targetMatch =
+        targetSchoolType === 'najah'
+          ? schools.find((s) => s.name === targetSchoolName || s.id === body.targetSchoolId)
+          : undefined;
+      const srcSchool = schools.find((s) => s.name === studentObj.schoolName);
+
+      const created: StudentTransferRequest = {
+        id: `trf-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        schoolName: studentObj.schoolName,
+        schoolSubdomain: srcSchool?.subdomain,
+        studentSeatNumber: studentObj.seatNumber,
+        studentAcademicId: studentObj.academicId,
+        studentName: studentObj.name,
+        studentGrade: studentObj.grade,
+        studentClassSection: studentObj.classSection,
+        academicYear,
+        requestedByRole: req.auth!.role === 'parent' ? 'parent' : 'student',
+        requestedByName: req.auth!.name || (req.auth!.role === 'parent' ? 'ولي الأمر' : studentObj.name),
+        targetSchoolType: targetMatch ? 'najah' : 'external',
+        targetSchoolName: targetMatch ? targetMatch.name : targetSchoolName,
+        targetSchoolSubdomain: targetMatch?.subdomain,
+        reason,
+        status: 'pending',
+        unpaidBalanceYer: Math.max(0, Math.round(fin.remainingSar || 0)),
+        gradeSummarySnapshot: {
+          hasGrades,
+          percentage,
+          subjectsCount: studentObj.subjects.length,
+          subjects: structuredClone(studentObj.subjects),
+        },
+        createdAt: new Date().toISOString(),
+      };
+      studentTransferRequests.unshift(created);
+      persistDatabaseSync();
+      res.status(201).json({ request: created });
+    }
+  );
+
+  app.get(
+    '/api/principal/transfers',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const list = studentTransferRequests
+        .filter((r) => r.schoolName === schoolName)
+        .map((r) => {
+          const st = students.find(
+            (s) => s.schoolName === schoolName && s.seatNumber === r.studentSeatNumber
+          );
+          if (!st || r.status !== 'pending') return r;
+          const liveFin = computeStudentFinanceSummary(schoolName, st);
+          return {
+            ...r,
+            unpaidBalanceYer: Math.max(0, Math.round(liveFin.remainingSar || 0)),
+          };
+        });
+      res.json({ requests: list });
+    }
+  );
+
+  app.post(
+    '/api/principal/transfers/:id/approve',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const id = String(req.params.id || '').trim();
+      const idx = studentTransferRequests.findIndex(
+        (r) => r.id === id && r.schoolName === schoolName
+      );
+      if (idx === -1) {
+        res.status(404).json({ error: 'طلب النقل غير موجود ضمن هذه المدرسة.' });
+        return;
+      }
+      const trf = studentTransferRequests[idx];
+      if (trf.status !== 'pending') {
+        res.status(400).json({ error: 'تم البت في هذا الطلب مسبقاً.' });
+        return;
+      }
+      const st = students.find(
+        (s) => s.schoolName === schoolName && s.seatNumber === trf.studentSeatNumber
+      );
+      const liveBalance = st
+        ? Math.max(0, Math.round(computeStudentFinanceSummary(schoolName, st).remainingSar || 0))
+        : trf.unpaidBalanceYer;
+      const waiveClearance = Boolean(req.body?.waiveClearance);
+      const waiverReason =
+        typeof req.body?.waiverReason === 'string' ? req.body.waiverReason.trim().slice(0, 240) : '';
+
+      const clearance = evaluateFinancialClearance(liveBalance, waiveClearance);
+      if (!clearance.cleared) {
+        res.status(400).json({
+          error: `${clearance.statusLabelAr}. يجب سداد الرسوم أولاً أو تفعيل خيار الإعفاء بقرار مدير المدرسة.`,
+        });
+        return;
+      }
+
+      const yearNum = new Date().getUTCFullYear();
+      const approvedCount = studentTransferRequests.filter(
+        (r) => r.schoolName === schoolName && r.certificateNumber?.startsWith(`TRF-${yearNum}-`)
+      ).length;
+      const certificateNumber = formatTransferCertificateNumber(approvedCount + 1, yearNum);
+      const decidedAt = new Date().toISOString();
+      const decisionNote =
+        typeof req.body?.decisionNote === 'string' ? req.body.decisionNote.trim().slice(0, 240) : '';
+
+      // Mark student as transferred while preserving historical grades intact
+      if (st) {
+        students = students.map((item) =>
+          item.schoolName === schoolName && item.seatNumber === st.seatNumber
+            ? { ...item, enrollmentStatus: 'transferred' as StudentEnrollmentStatus }
+            : item
+        );
+      }
+
+      // Forward admission packet automatically if target school is on Najah Platform
+      let forwardedAdmissionId: string | undefined;
+      if (trf.targetSchoolType === 'najah') {
+        const targetSchoolObj = schools.find((s) => s.name === trf.targetSchoolName);
+        if (targetSchoolObj) {
+          const admId = `adm-trf-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+          forwardedAdmissionId = admId;
+          const summaryNote = trf.gradeSummarySnapshot?.hasGrades
+            ? `طلب التحاق طالب منقول (وثيقة ${certificateNumber}) — المعدل الحالي: ${trf.gradeSummarySnapshot.percentage}% (${trf.gradeSummarySnapshot.subjectsCount} مواد)`
+            : `طلب التحاق طالب منقول (وثيقة ${certificateNumber}) — لم تُرصد الدرجات بعد`;
+          studentAdmissions.unshift({
+            id: admId,
+            referenceCode: certificateNumber,
+            schoolName: targetSchoolObj.name,
+            studentName: trf.studentName,
+            gradeLevel: trf.studentGrade,
+            previousSchool: trf.schoolName,
+            guardianPhone: st?.guardian?.phone || 'غير مسجل',
+            notes: `${summaryNote} — سبب النقل: ${trf.reason}`,
+            status: 'new',
+            submittedAt: decidedAt,
+          });
+        }
+      }
+
+      const qrPayload = buildTransferQrPayload({
+        certificateNumber,
+        studentSeatNumber: trf.studentSeatNumber,
+        schoolName: trf.schoolName,
+        targetSchoolName: trf.targetSchoolName,
+        academicYear: trf.academicYear,
+      });
+
+      const updated: StudentTransferRequest = {
+        ...trf,
+        status: 'approved',
+        certificateNumber,
+        qrPayload,
+        unpaidBalanceYer: liveBalance,
+        waivedByPrincipal: liveBalance > 0 ? waiveClearance : false,
+        waiverReason: liveBalance > 0 && waiveClearance ? waiverReason || 'قرار إعفاء إداري من مدير المدرسة' : undefined,
+        clearedAtApproval: true,
+        forwardedAdmissionId,
+        decisionNote: decisionNote || undefined,
+        decidedBy: req.auth!.name || 'مدير المدرسة',
+        decidedAt,
+      };
+      studentTransferRequests[idx] = updated;
+      persistDatabaseSync();
+      res.json({ request: updated });
+    }
+  );
+
+  app.post(
+    '/api/principal/transfers/:id/reject',
+    requireAuth,
+    requireRole('principal'),
+    (req: AuthenticatedRequest, res) => {
+      const schoolName = req.auth!.schoolName;
+      const id = String(req.params.id || '').trim();
+      const idx = studentTransferRequests.findIndex(
+        (r) => r.id === id && r.schoolName === schoolName
+      );
+      if (idx === -1) {
+        res.status(404).json({ error: 'طلب النقل غير موجود.' });
+        return;
+      }
+      if (studentTransferRequests[idx].status !== 'pending') {
+        res.status(400).json({ error: 'تم البت في هذا الطلب مسبقاً.' });
+        return;
+      }
+      const decisionNote =
+        typeof req.body?.decisionNote === 'string' && req.body.decisionNote.trim()
+          ? req.body.decisionNote.trim().slice(0, 240)
+          : 'تم رفض طلب النقل من قبل إدارة المدرسة.';
+      studentTransferRequests[idx] = {
+        ...studentTransferRequests[idx],
+        status: 'rejected',
+        decisionNote,
+        decidedBy: req.auth!.name || 'مدير المدرسة',
+        decidedAt: new Date().toISOString(),
+      };
+      persistDatabaseSync();
+      res.json({ request: studentTransferRequests[idx] });
+    }
+  );
+
   app.post(
     '/api/principal/news',
     requireAuth,
@@ -7817,7 +9095,8 @@ async function createServer() {
         medicalNotes: medicalNotes || undefined,
         photoDataUrl: sanitizeStudentPhotoForGender(body.photoDataUrl, gender),
         guardian,
-        subjects: buildDefaultSubjects(),
+        gradesPending: true,
+        subjects: [],
       };
       students.push(newStudent);
 
@@ -8427,6 +9706,7 @@ async function createServer() {
       coursework?: number;
       exam?: number;
       absent?: boolean;
+      assessmentBreakdown?: MonthlyAssessmentBreakdown;
     }
 
     const errors: Array<{ seatNumber: string; subjectId: string; message: string }> = [];
@@ -8458,12 +9738,13 @@ async function createServer() {
         continue;
       }
 
+      const catalogSubject = SUBJECT_CATALOG.find((s) => s.id === subjectId);
       const targetSubject = targetStudent.subjects.find((s) => s.id === subjectId);
-      if (!targetSubject) {
+      if (!targetSubject && !catalogSubject) {
         errors.push({
           seatNumber,
           subjectId,
-          message: `المادة (${subjectId}) غير مسجلة للطالب ${seatNumber}.`,
+          message: `المادة (${subjectId}) غير معروفة في دليل المواد.`,
         });
         continue;
       }
@@ -8476,7 +9757,42 @@ async function createServer() {
 
       let coursework: number | undefined;
       let exam: number | undefined;
+      let assessmentBreakdown: MonthlyAssessmentBreakdown | undefined;
       let rowInvalid = false;
+
+      if (rec.assessmentBreakdown && typeof rec.assessmentBreakdown === 'object') {
+        const bdRaw = rec.assessmentBreakdown as Partial<MonthlyAssessmentBreakdown>;
+        const bdCheck = validateAssessmentBreakdown(bdRaw);
+        if (!bdCheck.valid) {
+          errors.push({
+            seatNumber,
+            subjectId,
+            message: bdCheck.error || 'تفاصيل المحصلة خارج النطاق المسموح.',
+          });
+          rowInvalid = true;
+        } else {
+          assessmentBreakdown = {
+            mode: bdRaw.mode!,
+            month1: Number(bdRaw.month1 ?? 0),
+            month2: Number(bdRaw.month2 ?? 0),
+            month3: Number(bdRaw.month3 ?? 0),
+            homework: Number(bdRaw.homework ?? 0),
+            attendance: Number(bdRaw.attendance ?? 0),
+            ...(bdRaw.homeworkMonth1 !== undefined
+              ? { homeworkMonth1: Number(bdRaw.homeworkMonth1 ?? 0) }
+              : {}),
+            ...(bdRaw.homeworkMonth2 !== undefined
+              ? { homeworkMonth2: Number(bdRaw.homeworkMonth2 ?? 0) }
+              : {}),
+            ...(bdRaw.homeworkMonth3 !== undefined
+              ? { homeworkMonth3: Number(bdRaw.homeworkMonth3 ?? 0) }
+              : {}),
+          };
+          if (bdRaw.mode !== 'manual' && (rec.coursework === undefined || rec.coursework === null || rec.coursework === '')) {
+            coursework = calculateNetAssessment(assessmentBreakdown, 0);
+          }
+        }
+      }
 
       if (rec.coursework !== undefined && rec.coursework !== null && rec.coursework !== '') {
         const cwNum = Number(rec.coursework);
@@ -8506,8 +9822,21 @@ async function createServer() {
         }
       }
 
-      if (!rowInvalid && (coursework !== undefined || exam !== undefined || isAbsent === false)) {
-        validUpdates.push({ seatNumber, subjectId, coursework, exam, absent: isAbsent });
+      if (
+        !rowInvalid &&
+        (coursework !== undefined ||
+          exam !== undefined ||
+          assessmentBreakdown !== undefined ||
+          isAbsent === false)
+      ) {
+        validUpdates.push({
+          seatNumber,
+          subjectId,
+          coursework,
+          exam,
+          absent: isAbsent,
+          assessmentBreakdown,
+        });
       }
     }
 
@@ -8535,6 +9864,7 @@ async function createServer() {
         return st;
       }
       let studentChanged = false;
+      const existingSubjectIds = new Set(st.subjects.map((s) => s.id));
       const nextSubjects = st.subjects.map((subj) => {
         const key = `${st.seatNumber}::${subj.id}`;
         const list = updateByKey.get(key);
@@ -8545,19 +9875,55 @@ async function createServer() {
             if (u.coursework !== undefined) updated.term1Coursework = u.coursework;
             if (u.exam !== undefined) updated.term1Exam = u.exam;
             if (u.absent !== undefined) updated.term1Absent = u.absent;
+            if (u.assessmentBreakdown !== undefined) updated.term1Assessment = u.assessmentBreakdown;
           } else {
             if (u.coursework !== undefined) updated.term2Coursework = u.coursework;
             if (u.exam !== undefined) updated.term2Exam = u.exam;
             if (u.absent !== undefined) updated.term2Absent = u.absent;
+            if (u.assessmentBreakdown !== undefined) updated.term2Assessment = u.assessmentBreakdown;
           }
           appliedCount += 1;
           studentChanged = true;
         }
         return updated;
       });
-      return studentChanged ? { ...st, subjects: nextSubjects } : st;
+      // Auto-create subject entries for newly added students with empty subjects[]
+      for (const catalogItem of SUBJECT_CATALOG) {
+        if (existingSubjectIds.has(catalogItem.id)) continue;
+        const key = `${st.seatNumber}::${catalogItem.id}`;
+        const list = updateByKey.get(key);
+        if (!list || list.length === 0) continue;
+        const created: SubjectGrade = {
+          id: catalogItem.id,
+          name: catalogItem.name,
+          term1Coursework: 0,
+          term1Exam: 0,
+          term2Coursework: 0,
+          term2Exam: 0,
+        };
+        for (const u of list) {
+          if (isTerm1) {
+            if (u.coursework !== undefined) created.term1Coursework = u.coursework;
+            if (u.exam !== undefined) created.term1Exam = u.exam;
+            if (u.absent !== undefined) created.term1Absent = u.absent;
+            if (u.assessmentBreakdown !== undefined) created.term1Assessment = u.assessmentBreakdown;
+          } else {
+            if (u.coursework !== undefined) created.term2Coursework = u.coursework;
+            if (u.exam !== undefined) created.term2Exam = u.exam;
+            if (u.absent !== undefined) created.term2Absent = u.absent;
+            if (u.assessmentBreakdown !== undefined) created.term2Assessment = u.assessmentBreakdown;
+          }
+          appliedCount += 1;
+          studentChanged = true;
+        }
+        nextSubjects.push(created);
+      }
+      return studentChanged
+        ? { ...st, subjects: nextSubjects, gradesPending: nextSubjects.length === 0 }
+        : st;
     });
 
+    persistDatabaseSync();
     const allSchoolStudents = students.filter((s) => s.schoolName === schoolName);
     const activeYear = getActiveSchoolYearLabel(schoolName);
     const schoolStudents = allSchoolStudents.filter((s) => s.academicYear === activeYear);
@@ -8858,6 +10224,11 @@ async function createServer() {
       attendanceLogs: computeUserCanManageAttendance(dbUser)
         ? attendanceLogs.filter((l) => l.schoolName === schoolObj.name).slice(0, 200)
         : [],
+      dailyDiaryEntries: dailyDiaryEntries.filter((d) => d.schoolName === schoolObj.name),
+      homeworks: homeworks.filter((h) => h.schoolName === schoolObj.name),
+      homeworkSubmissions: homeworkSubmissions.filter(
+        (sub) => sub.schoolName === schoolObj.name
+      ),
       schoolNews: schoolNews.filter((n) => n.schoolName === schoolObj.name),
       biometricPolicyAllowed:
         schoolSettings.allowBiometricLogin && schoolSettings.biometricAllowedRoles.includes(req.auth!.role),
@@ -9036,7 +10407,8 @@ async function createServer() {
         attendanceRate: 100,
         medicalNotes: medicalNotes || undefined,
         guardian,
-        subjects: buildDefaultSubjects(),
+        gradesPending: true,
+        subjects: [],
       };
       students.push(newStudent);
 
@@ -9211,6 +10583,8 @@ async function createServer() {
         resultsPublished: s.resultsPublished,
         yearRolloverScheduled: s.yearRolloverScheduled,
         monthlyRevenueSar: s.monthlyRevenueSar,
+        allowCustomMobileAppOverride: s.allowCustomMobileAppOverride ?? null,
+        androidApkUrl: s.androidApkUrl || '',
       })),
       platformSettings: {
         ...platformSettings,
@@ -9223,6 +10597,7 @@ async function createServer() {
       subscriptionPlans,
       paymentMethods,
       schoolJoinRequests: schoolJoinRequests.map(sanitizeSchoolJoinRequest),
+      appUpgradeRequests,
       ownerUsers: users.filter((u) => u.role === 'owner').map(sanitizeUser),
       securityAuditLogs: securityAuditLogs.filter((l) => l.scope === 'platform'),
       passwordResetRequests: principalResetRequests,
@@ -9492,6 +10867,24 @@ async function createServer() {
       schools = schools.map((s) =>
         s.id === id ? { ...s, plan, monthlyRevenueSar: revMap[plan] } : s
       );
+    } else if (action === 'update-mobile-app-override') {
+      const overrideVal = req.body?.allowCustomMobileAppOverride;
+      const normalized =
+        overrideVal === true ? true : overrideVal === false ? false : null;
+      schools = schools.map((s) =>
+        s.id === id ? { ...s, allowCustomMobileAppOverride: normalized } : s
+      );
+      persistDatabaseSync();
+    } else if (action === 'update-apk-url') {
+      const rawUrl = typeof req.body?.androidApkUrl === 'string' ? req.body.androidApkUrl.trim() : '';
+      if (rawUrl && !/^https?:\/\//i.test(rawUrl) && !rawUrl.startsWith('/')) {
+        res.status(400).json({ error: 'رابط APK غير صالح.' });
+        return;
+      }
+      schools = schools.map((s) =>
+        s.id === id ? { ...s, androidApkUrl: rawUrl.slice(0, 500) } : s
+      );
+      persistDatabaseSync();
     } else {
       res.status(403).json({
         error: 'صلاحية مالك المنصة مقتصرة على إدارة اشتراكات المدارس وباقاتها فقط.',
@@ -9674,6 +11067,10 @@ async function createServer() {
         typeof body.allowCertificatePrinting === 'boolean'
           ? body.allowCertificatePrinting
           : platformSettings.allowCertificatePrinting,
+      globalSoundEnabled:
+        typeof body.globalSoundEnabled === 'boolean'
+          ? body.globalSoundEnabled
+          : platformSettings.globalSoundEnabled !== false,
       announcementBanner:
         typeof body.announcementBanner === 'string'
           ? body.announcementBanner.trim()
@@ -9905,6 +11302,7 @@ async function createServer() {
       features,
       highlighted: Boolean(body.highlighted),
       active: body.active !== false,
+      allowCustomMobileApp: Boolean(body.allowCustomMobileApp),
     };
     subscriptionPlans = [...subscriptionPlans, created];
     persistDatabaseSync();
@@ -9951,6 +11349,10 @@ async function createServer() {
         : existing.features,
       highlighted: typeof body.highlighted === 'boolean' ? body.highlighted : existing.highlighted,
       active: typeof body.active === 'boolean' ? body.active : existing.active,
+      allowCustomMobileApp:
+        typeof body.allowCustomMobileApp === 'boolean'
+          ? body.allowCustomMobileApp
+          : existing.allowCustomMobileApp,
     };
     subscriptionPlans = subscriptionPlans.map((p) => (p.id === id ? updated : p));
     persistDatabaseSync();
@@ -11304,7 +12706,7 @@ async function createServer() {
   // ────────────────────────────────────────────────────────────
   // In-Dashboard Android APK Generator (GitHub Actions API)
   // ────────────────────────────────────────────────────────────
-  const GITHUB_APK_REPO = 'basheer2/schools1';
+  const GITHUB_APK_REPO = 'basheer2/najah-platform-v2';
   const GITHUB_APK_WORKFLOW = 'build-school-apk.yml';
   const trackedApkRuns = new Map<
     string,
@@ -11329,6 +12731,13 @@ async function createServer() {
         if (!targetSchool || targetSchool.name !== req.auth!.schoolName) {
           res.status(403).json({
             error: 'لا يمكنك إنشاء تطبيق لمدرسة أخرى خارج نطاق صلاحياتك.',
+          });
+          return;
+        }
+        if (!canSchoolUseCustomMobileApp(targetSchool, subscriptionPlans)) {
+          res.status(403).json({
+            error:
+              'باقة المدرسة الحالية لا تشمل تطبيق أندرويد مستقل. يرجى طلب ترقية الباقة من مالك المنصة.',
           });
           return;
         }

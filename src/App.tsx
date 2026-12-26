@@ -15,6 +15,7 @@ import { TeacherDashboard } from './components/TeacherDashboard';
 import { ToastCenter } from './components/ToastCenter';
 import { useLocale } from './contexts/LocaleContext';
 import type { AuthSession, ScreenView, UserRole } from './types';
+import { setGlobalSoundEnabled } from './utils/soundEffects';
 
 const PROTECTED_ROLES: UserRole[] = [
   'student',
@@ -121,10 +122,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    apiFetch<{ platformName: string; maintenanceMode: boolean }>('/api/public/context')
+    apiFetch<{ platformName: string; maintenanceMode: boolean; globalSoundEnabled?: boolean }>('/api/public/context')
       .then((ctx) => {
         setPlatformName(ctx.platformName);
         setMaintenanceMode(ctx.maintenanceMode);
+        setGlobalSoundEnabled(ctx.globalSoundEnabled !== false);
       })
       .catch(() => {
         // fallback defaults already set
