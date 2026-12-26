@@ -1,0 +1,6 @@
+{
+  "name": "منصة نجاح التعليمية",
+  "description": "المنصة السحابية الموحدة لإدارة المدارس، الفصول الافتراضية، وبوابة الاستعلام عن نتائج الطلاب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

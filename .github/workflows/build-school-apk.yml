@@ -1,0 +1,193 @@
+name: Build White-Label School Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      schoolName:
+        description: 'School display name shown on Android launcher'
+        required: true
+        type: string
+      schoolSlug:
+        description: 'Lowercase school slug (letters, digits, hyphens)'
+        required: true
+        type: string
+      primaryColor:
+        description: 'Primary hex brand color (#RRGGBB)'
+        required: false
+        default: '#0F766E'
+        type: string
+      logoUrl:
+        description: 'Optional public HTTPS/HTTP school logo URL'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    env:
+      SCHOOL_NAME: ${{ inputs.schoolName }}
+      SCHOOL_SLUG: ${{ inputs.schoolSlug }}
+      PRIMARY_COLOR: ${{ inputs.primaryColor }}
+      LOGO_URL: ${{ inputs.logoUrl }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Validate workflow inputs
+        run: |
+          node -e "
+            const slug = (process.env.SCHOOL_SLUG || '').trim();
+            if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(slug)) {
+              console.error('Invalid schoolSlug format');
+              process.exit(1);
+            }
+            const color = (process.env.PRIMARY_COLOR || '#0F766E').trim();
+            if (!/^#[0-9a-fA-F]{6}$/.test(color)) {
+              console.error('Invalid primaryColor format');
+              process.exit(1);
+            }
+            const name = (process.env.SCHOOL_NAME || '').trim();
+            if (!name || name.length > 100) {
+              console.error('Invalid schoolName');
+              process.exit(1);
+            }
+            console.log('Validated inputs for slug:', slug);
+          "
+
+      - name: Install dependencies and Capacitor CLI
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Ensure minimal webDir exists for Capacitor wrapper
+        run: |
+          mkdir -p dist
+          if [ ! -f dist/index.html ]; then
+            printf '<!doctype html><html><head><meta charset="utf-8"><title>Najah School App</title></head><body>Loading...</body></html>\n' > dist/index.html
+          fi
+
+      - name: Generate white-label capacitor.config.json
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const slug = process.env.SCHOOL_SLUG.trim();
+            const appName = process.env.SCHOOL_NAME.trim();
+            const color = (process.env.PRIMARY_COLOR || '#0F766E').trim();
+            const config = {
+              appId: 'com.najah.school.' + slug.replace(/-/g, '_'),
+              appName,
+              webDir: 'dist',
+              server: {
+                url: 'https://schools1.ai.studio/?school=' + encodeURIComponent(slug),
+                cleartext: false
+              },
+              android: {
+                backgroundColor: color
+              }
+            };
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(config, null, 2));
+            console.log('Generated capacitor.config.json for', config.appId);
+          "
+
+      - name: Initialize Android project if absent
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      - name: Apply custom school logo to Android launcher icons
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const rawUrl = (process.env.LOGO_URL || '').trim();
+            if (!rawUrl) {
+              console.log('No custom logoUrl provided; keeping default launcher icon.');
+              process.exit(0);
+            }
+            let parsed;
+            try {
+              parsed = new URL(rawUrl);
+            } catch {
+              console.log('Skipping invalid logo URL.');
+              process.exit(0);
+            }
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+              console.log('Skipping non-HTTP(S) logo URL.');
+              process.exit(0);
+            }
+            (async () => {
+              try {
+                const res = await fetch(parsed.toString(), { signal: AbortSignal.timeout(10000) });
+                if (!res.ok) {
+                  console.log('Logo download skipped (HTTP ' + res.status + ').');
+                  return;
+                }
+                const ct = (res.headers.get('content-type') || '').toLowerCase();
+                if (!ct.startsWith('image/png') && !ct.startsWith('image/jpeg') && !ct.startsWith('image/webp')) {
+                  console.log('Logo download skipped (unsupported content-type: ' + ct + ').');
+                  return;
+                }
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
+                  console.log('Logo download skipped (invalid file size).');
+                  return;
+                }
+                const resDir = path.join('android', 'app', 'src', 'main', 'res');
+                const dirs = [
+                  'mipmap-mdpi',
+                  'mipmap-hdpi',
+                  'mipmap-xhdpi',
+                  'mipmap-xxhdpi',
+                  'mipmap-xxxhdpi'
+                ];
+                for (const d of dirs) {
+                  const fullDir = path.join(resDir, d);
+                  if (fs.existsSync(fullDir)) {
+                    fs.writeFileSync(path.join(fullDir, 'ic_launcher.png'), buf);
+                    fs.writeFileSync(path.join(fullDir, 'ic_launcher_round.png'), buf);
+                  }
+                }
+                console.log('Applied custom logo to Android mipmap directories.');
+              } catch (err) {
+                console.log('Logo download failed gracefully:', err.message);
+              }
+            })();
+          "
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p build-artifact
+          cp android/app/build/outputs/apk/debug/app-debug.apk "build-artifact/${SCHOOL_SLUG}-najah.apk"
+
+      - name: Upload School APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: school-apk-${{ inputs.schoolSlug }}
+          path: build-artifact/*.apk
+          retention-days: 14
