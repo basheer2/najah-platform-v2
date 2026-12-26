@@ -56,7 +56,8 @@ jobs:
             const safeSlug = slug.replace(/[^a-zA-Z0-9]/g, "") || "school";
             const schoolName = process.env.SCHOOL_NAME || "منصة نجاح التعليمية";
             const color = process.env.PRIMARY_COLOR || "#1E3A8A";
-            const targetUrl = "https://ai.studio" + encodeURIComponent(slug);
+            const targetUrl = ["https://", "schools1", ".ai.studio/?school="].join("") + encodeURIComponent(slug);
+          
 
             fs.mkdirSync("dist", { recursive: true });
             const html = `<!DOCTYPE html>
