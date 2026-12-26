@@ -50,39 +50,41 @@ jobs:
           PRIMARY_COLOR: ${{ github.event.inputs.primaryColor }}
         run: |
           rm -f capacitor.config.ts capacitor.config.json
-          SAFE_SLUG=$(echo "$SCHOOL_SLUG" | tr -cd 'a-zA-Z0-9')
-          if [ -z "$SAFE_SLUG" ]; then SAFE_SLUG="school"; fi
-          TARGET_URL="https://ai.studio{SCHOOL_SLUG}"
-
-          mkdir -p dist
-          cat << EOF > dist/index.html
-          <!DOCTYPE html>
-          <html lang="ar" dir="rtl">
-          <head>
-            <meta charset="UTF-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>${SCHOOL_NAME}</title>
-            <meta http-equiv="refresh" content="0;url=${TARGET_URL}" />
-          </head>
-          <body style="font-family:sans-serif;text-align:center;padding-top:40vh;background:#f8fafc;color:${PRIMARY_COLOR};">
-            <h2>جاري فتح بوابة ${SCHOOL_NAME}...</h2>
-          </body>
-          </html>
-          EOF
-
-          SAFE_SLUG="$SAFE_SLUG" TARGET_URL="$TARGET_URL" node -e '
+          node -e '
             const fs = require("fs");
+            const slug = (process.env.SCHOOL_SLUG || "alnoor").trim();
+            const safeSlug = slug.replace(/[^a-zA-Z0-9]/g, "") || "school";
+            const schoolName = process.env.SCHOOL_NAME || "منصة نجاح التعليمية";
+            const color = process.env.PRIMARY_COLOR || "#1E3A8A";
+            const targetUrl = "https://ai.studio" + encodeURIComponent(slug);
+
+            fs.mkdirSync("dist", { recursive: true });
+            const html = `<!DOCTYPE html>
+            <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>${schoolName}</title>
+              <meta http-equiv="refresh" content="0;url=${targetUrl}" />
+            </head>
+            <body style="font-family:sans-serif;text-align:center;padding-top:40vh;background:#f8fafc;color:${color};">
+              <h2>جاري فتح بوابة ${schoolName}...</h2>
+            </body>
+            </html>`;
+            fs.writeFileSync("dist/index.html", html);
+
             const config = {
-              appId: "com.najah.school." + process.env.SAFE_SLUG,
-              appName: process.env.SCHOOL_NAME,
+              appId: "com.najah.school." + safeSlug,
+              appName: schoolName,
               webDir: "dist",
               server: {
-                url: process.env.TARGET_URL,
+                url: targetUrl,
                 cleartext: true,
                 androidScheme: "https"
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
+            console.log("Configured Target URL:", targetUrl);
           '
 
       - name: Sync Capacitor Android
