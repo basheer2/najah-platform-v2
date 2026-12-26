@@ -44,36 +44,45 @@ jobs:
           npm install @capacitor/core @capacitor/cli @capacitor/android --no-save --legacy-peer-deps
 
       - name: Configure White-Label School App
+        env:
+          SCHOOL_NAME: ${{ github.event.inputs.schoolName }}
+          SCHOOL_SLUG: ${{ github.event.inputs.schoolSlug }}
+          PRIMARY_COLOR: ${{ github.event.inputs.primaryColor }}
         run: |
-          SAFE_SLUG=$(echo "${{ github.event.inputs.schoolSlug }}" | tr -cd 'a-zA-Z0-9')
+          SAFE_SLUG=$(echo "$SCHOOL_SLUG" | tr -cd 'a-zA-Z0-9')
           if [ -z "$SAFE_SLUG" ]; then SAFE_SLUG="school"; fi
+          TARGET_URL="https://ai.studio{SCHOOL_SLUG}"
+
           mkdir -p dist
-          cat << 'EOF' > dist/index.html
+          cat << EOF > dist/index.html
           <!DOCTYPE html>
           <html lang="ar" dir="rtl">
           <head>
             <meta charset="UTF-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <title>${{ github.event.inputs.schoolName }}</title>
-            <meta http-equiv="refresh" content="0;url=https://ai.studio{{ github.event.inputs.schoolSlug }}" />
+            <title>${SCHOOL_NAME}</title>
+            <meta http-equiv="refresh" content="0;url=${TARGET_URL}" />
           </head>
-          <body style="font-family:sans-serif;text-align:center;padding-top:40vh;background:#f8fafc;color:${{ github.event.inputs.primaryColor }};">
-            <h2>جاري فتح بوابة ${{ github.event.inputs.schoolName }}...</h2>
+          <body style="font-family:sans-serif;text-align:center;padding-top:40vh;background:#f8fafc;color:${PRIMARY_COLOR};">
+            <h2>جاري فتح بوابة ${SCHOOL_NAME}...</h2>
           </body>
           </html>
           EOF
-          cat << EOF > capacitor.config.json
-          {
-            "appId": "com.najah.school.${SAFE_SLUG}",
-            "appName": "${{ github.event.inputs.schoolName }}",
-            "webDir": "dist",
-            "server": {
-              "url": "https://ai.studio{{ github.event.inputs.schoolSlug }}",
-              "cleartext": true,
-              "androidScheme": "https"
-            }
-          }
-          EOF
+
+          node -e '
+            const fs = require("fs");
+            const config = {
+              appId: "com.najah.school." + process.env.SAFE_SLUG,
+              appName: process.env.SCHOOL_NAME,
+              webDir: "dist",
+              server: {
+                url: process.env.TARGET_URL,
+                cleartext: true,
+                androidScheme: "https"
+              }
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
+          ' SAFE_SLUG="$SAFE_SLUG" TARGET_URL="$TARGET_URL"
 
       - name: Sync Capacitor Android
         run: |
