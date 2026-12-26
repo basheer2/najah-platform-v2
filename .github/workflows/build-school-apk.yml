@@ -39,15 +39,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Capacitor CLI & Android
+      - name: Install Dependencies
         run: |
+          npm install --legacy-peer-deps
           npm install @capacitor/core @capacitor/cli @capacitor/android --no-save --legacy-peer-deps
 
-      - name: Configure White-Label School App
+      - name: Build Bundled Web App
+        env:
+          VITE_DEFAULT_SCHOOL_SLUG: ${{ github.event.inputs.schoolSlug }}
+        run: |
+          npm run build
+
+      - name: Configure White-Label Capacitor App
         env:
           SCHOOL_NAME: ${{ github.event.inputs.schoolName }}
           SCHOOL_SLUG: ${{ github.event.inputs.schoolSlug }}
-          PRIMARY_COLOR: ${{ github.event.inputs.primaryColor }}
         run: |
           rm -f capacitor.config.ts capacitor.config.json
           node -e '
@@ -55,37 +61,26 @@ jobs:
             const slug = (process.env.SCHOOL_SLUG || "alnoor").trim();
             const safeSlug = slug.replace(/[^a-zA-Z0-9]/g, "") || "school";
             const schoolName = process.env.SCHOOL_NAME || "منصة نجاح التعليمية";
-            const color = process.env.PRIMARY_COLOR || "#1E3A8A";
-            const targetUrl = ["https://", "schools1", ".ai.studio/?school="].join("") + encodeURIComponent(slug);
-          
 
-            fs.mkdirSync("dist", { recursive: true });
-            const html = `<!DOCTYPE html>
-            <html lang="ar" dir="rtl">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-              <title>${schoolName}</title>
-              <meta http-equiv="refresh" content="0;url=${targetUrl}" />
-            </head>
-            <body style="font-family:sans-serif;text-align:center;padding-top:40vh;background:#f8fafc;color:${color};">
-              <h2>جاري فتح بوابة ${schoolName}...</h2>
-            </body>
-            </html>`;
-            fs.writeFileSync("dist/index.html", html);
+            // Inject default school slug into index.html so the bundled app opens directly on this school
+            let indexHtml = fs.readFileSync("dist/index.html", "utf8");
+            const bootScript = `<script>
+              if (!window.location.search.includes("school=")) {
+                window.history.replaceState(null, "", "?school=${encodeURIComponent(slug)}");
+              }
+            </script>`;
+            indexHtml = indexHtml.replace("<head>", "<head>" + bootScript);
+            fs.writeFileSync("dist/index.html", indexHtml);
 
             const config = {
               appId: "com.najah.school." + safeSlug,
               appName: schoolName,
               webDir: "dist",
               server: {
-                url: targetUrl,
-                cleartext: true,
                 androidScheme: "https"
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
-            console.log("Configured Target URL:", targetUrl);
           '
 
       - name: Sync Capacitor Android
