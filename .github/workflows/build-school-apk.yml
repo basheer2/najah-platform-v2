@@ -49,9 +49,10 @@ jobs:
           SCHOOL_SLUG: ${{ github.event.inputs.schoolSlug }}
           PRIMARY_COLOR: ${{ github.event.inputs.primaryColor }}
         run: |
+          rm -f capacitor.config.ts capacitor.config.json
           SAFE_SLUG=$(echo "$SCHOOL_SLUG" | tr -cd 'a-zA-Z0-9')
           if [ -z "$SAFE_SLUG" ]; then SAFE_SLUG="school"; fi
-          TARGET_URL="https://schools1.ai.studio/?school=alnoor"
+          TARGET_URL="https://ai.studio{SCHOOL_SLUG}"
 
           mkdir -p dist
           cat << EOF > dist/index.html
@@ -69,7 +70,7 @@ jobs:
           </html>
           EOF
 
-          node -e '
+          SAFE_SLUG="$SAFE_SLUG" TARGET_URL="$TARGET_URL" node -e '
             const fs = require("fs");
             const config = {
               appId: "com.najah.school." + process.env.SAFE_SLUG,
@@ -82,13 +83,12 @@ jobs:
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
-          ' SAFE_SLUG="$SAFE_SLUG" TARGET_URL="$TARGET_URL"
+          '
 
       - name: Sync Capacitor Android
         run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
+          rm -rf android
+          npx cap add android
           npx cap sync android
 
       - name: Add Camera & Microphone Permissions
