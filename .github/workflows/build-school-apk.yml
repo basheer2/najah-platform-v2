@@ -39,9 +39,9 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Capacitor CLI & Android
+      - name: Install Capacitor CLI, Android & Notifications
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android --no-save --legacy-peer-deps
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications --no-save --legacy-peer-deps
 
       - name: Configure White-Label School App
         env:
@@ -93,11 +93,11 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Add Camera & Microphone Permissions
+      - name: Add Camera, Microphone & Notification Permissions
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>/' "$MANIFEST"
+          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.POST_NOTIFICATIONS" "$MANIFEST"; then
+            sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <uses-permission android:name="android.permission.VIBRATE" \/>/' "$MANIFEST"
           fi
 
       - name: Build School Debug APK
