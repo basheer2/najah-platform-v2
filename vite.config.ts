@@ -36,7 +36,24 @@ export default defineConfig(() => {
         '@': path.resolve(configDir, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            if (id.includes('lucide-react') || id.includes('motion')) return 'vendor-ui';
+            if (id.includes('xlsx')) return 'vendor-xlsx';
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('livekit')) return 'vendor-livekit';
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
+      // Allow AI Studio preview and school subdomains through Vite 8 host check.
+      allowedHosts: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

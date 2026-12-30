@@ -1,21 +1,45 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { apiFetch } from './api/client';
-import { ExamControlDashboard } from './components/ExamControlDashboard';
-import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
-import { LoginPage } from './components/LoginPage';
-import { OwnerDashboard } from './components/OwnerDashboard';
-import { ParentDashboard } from './components/ParentDashboard';
 import { ResultsPortal } from './components/ResultsPortal';
-import { SchoolPrincipalDashboard } from './components/SchoolPrincipalDashboard';
-import { SchoolSubdomainSite } from './components/SchoolSubdomainSite';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { SoundToggle } from './components/SoundToggle';
-import { StudentDashboard } from './components/StudentDashboard';
-import { TeacherDashboard } from './components/TeacherDashboard';
 import { ToastCenter } from './components/ToastCenter';
 import { useLocale } from './contexts/LocaleContext';
 import type { AuthSession, ScreenView, UserRole } from './types';
 import { setGlobalSoundEnabled } from './utils/soundEffects';
+
+const ForcePasswordChangeScreen = lazy(() =>
+  import('./components/ForcePasswordChangeScreen').then((m) => ({
+    default: m.ForcePasswordChangeScreen,
+  }))
+);
+const LoginPage = lazy(() =>
+  import('./components/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const SchoolSubdomainSite = lazy(() =>
+  import('./components/SchoolSubdomainSite').then((m) => ({ default: m.SchoolSubdomainSite }))
+);
+
+const OwnerDashboard = lazy(() =>
+  import('./components/OwnerDashboard').then((m) => ({ default: m.OwnerDashboard }))
+);
+const SchoolPrincipalDashboard = lazy(() =>
+  import('./components/SchoolPrincipalDashboard').then((m) => ({
+    default: m.SchoolPrincipalDashboard,
+  }))
+);
+const ExamControlDashboard = lazy(() =>
+  import('./components/ExamControlDashboard').then((m) => ({ default: m.ExamControlDashboard }))
+);
+const TeacherDashboard = lazy(() =>
+  import('./components/TeacherDashboard').then((m) => ({ default: m.TeacherDashboard }))
+);
+const StudentDashboard = lazy(() =>
+  import('./components/StudentDashboard').then((m) => ({ default: m.StudentDashboard }))
+);
+const ParentDashboard = lazy(() =>
+  import('./components/ParentDashboard').then((m) => ({ default: m.ParentDashboard }))
+);
 
 const PROTECTED_ROLES: UserRole[] = [
   'student',
@@ -383,6 +407,13 @@ export default function App() {
           />
         )}
 
+        <Suspense
+          fallback={
+            <div className="min-h-[60vh] flex items-center justify-center p-8 text-light-on-surface-variant text-[14px] font-semibold">
+              {t('dash.loading')}
+            </div>
+          }
+        >
         {activeScreen === 'school-site' && schoolSlug && (
           <SchoolSubdomainSite
             slug={schoolSlug}
@@ -422,6 +453,7 @@ export default function App() {
             onLogout={() => void handleLogout()}
           />
         )}
+        </Suspense>
 
         {!mustChangePasswordGate && (isRoleMismatch || forbiddenMessage) && session && (
           <div className="min-h-[calc(100vh-80px)] flex items-center justify-center p-gutter-lg bg-light-surface">
@@ -465,6 +497,13 @@ export default function App() {
           </div>
         )}
 
+        <Suspense
+          fallback={
+            <div className="min-h-[60vh] flex items-center justify-center p-8 text-light-on-surface-variant text-[14px] font-semibold">
+              {t('dash.loading')}
+            </div>
+          }
+        >
         {!mustChangePasswordGate &&
           activeScreen === 'student' &&
           token &&
@@ -549,6 +588,7 @@ export default function App() {
               onOpenSchoolSite={navigateToSchoolSite}
             />
           )}
+        </Suspense>
       </div>
       <ToastCenter />
     </div>

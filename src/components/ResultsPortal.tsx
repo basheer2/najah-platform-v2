@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, ApiError } from '../api/client';
 import {
   ACADEMIC_YEARS,
@@ -43,9 +43,13 @@ import {
 import { SocialLinksHub } from './SocialLinksHub';
 import { TopHonorRollCard } from './TopHonorRollCard';
 import { PromoVideoShowcase } from './PromoVideoShowcase';
-import { PlatformEbookModal } from './PlatformEbookModal';
 import { LanguageSwitcher } from './LanguageSwitcher';
+
+const PlatformEbookModal = lazy(() =>
+  import('./PlatformEbookModal').then((m) => ({ default: m.PlatformEbookModal }))
+);
 import { SoundToggle } from './SoundToggle';
+import { ArticlesBlogModule } from './ArticlesBlogModule';
 import { SchoolsDirectorySection } from './SchoolsDirectorySection';
 import { SubscriptionCalculator } from './SubscriptionCalculator';
 import { AIChatWidget } from './AIChatWidget';
@@ -2191,6 +2195,11 @@ export const ResultsPortal: React.FC<ResultsPortalProps> = ({
 
       <main id="top" className="flex-1">
         {orderedVisibleSections.map((sec) => renderSection(sec.id, sec.type))}
+        <section id="articles-blog" className="py-12 sm:py-16 bg-light-surface-container-low/50 border-t border-light-outline-variant/60">
+          <div className="max-w-7xl mx-auto px-4 sm:px-gutter-md lg:px-gutter-lg">
+            <ArticlesBlogModule mode="platform" />
+          </div>
+        </section>
       </main>
 
       <footer
@@ -2250,24 +2259,28 @@ export const ResultsPortal: React.FC<ResultsPortalProps> = ({
         </div>
       </footer>
 
-      <PlatformEbookModal
-        isOpen={ebookOpen}
-        onClose={() => setEbookOpen(false)}
-        platformName={
-          lang === 'en' &&
-          (!context?.platformName || context.platformName === 'منصة نجاح التعليمية')
-            ? t('app.name')
-            : context?.platformName || t('app.name')
-        }
-        platformTagline={context?.platformTagline || INITIAL_PLATFORM_SETTINGS.platformTagline}
-        logoUrl={context?.logoUrl}
-        primaryColor={safePrimary}
-        accentColor={safeAccent}
-        contactAddress={context?.contactAddress || t('footer.yemenDefaultAddress')}
-        supportEmail={context?.supportEmail || 'support@najah-edu.ye'}
-        supportPhone={context?.supportPhone || '+967 770 099 441'}
-        plans={subscriptionPlans}
-      />
+      {ebookOpen && (
+        <Suspense fallback={null}>
+          <PlatformEbookModal
+            isOpen={ebookOpen}
+            onClose={() => setEbookOpen(false)}
+            platformName={
+              lang === 'en' &&
+              (!context?.platformName || context.platformName === 'منصة نجاح التعليمية')
+                ? t('app.name')
+                : context?.platformName || t('app.name')
+            }
+            platformTagline={context?.platformTagline || INITIAL_PLATFORM_SETTINGS.platformTagline}
+            logoUrl={context?.logoUrl}
+            primaryColor={safePrimary}
+            accentColor={safeAccent}
+            contactAddress={context?.contactAddress || t('footer.yemenDefaultAddress')}
+            supportEmail={context?.supportEmail || 'support@najah-edu.ye'}
+            supportPhone={context?.supportPhone || '+967 770 099 441'}
+            plans={subscriptionPlans}
+          />
+        </Suspense>
+      )}
 
       <AIChatWidget
         scope="platform"

@@ -21,6 +21,9 @@ import { BrandLogo } from './BrandLogo';
 import { PrintCertificateModal } from './PrintCertificateModal';
 import { StudentTransferRequestModal } from './StudentTransferRequestModal';
 import { DashboardShell, type DashboardNavCategory, type DashboardQuickAction } from './DashboardShell';
+import { NotificationBell } from './NotificationBell';
+import { PushPermissionBanner } from './PushPermissionBanner';
+import { DigitalLibraryModule } from './DigitalLibraryModule';
 import { WeeklyTimetableManager } from './WeeklyTimetableManager';
 import { HomeworkQuizManager } from './HomeworkQuizManager';
 import { SingleStudentIdCard } from './StudentIdCard';
@@ -76,7 +79,7 @@ interface ParentDashboardData {
   biometricRegistered?: boolean;
 }
 
-type ParentTab = 'results' | 'attendance' | 'schedule' | 'homework' | 'finance' | 'notices' | 'id-card';
+type ParentTab = 'results' | 'attendance' | 'schedule' | 'homework' | 'library' | 'finance' | 'notices' | 'id-card';
 
 export const ParentDashboard: React.FC<ParentDashboardProps> = ({
   token,
@@ -281,6 +284,12 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
           icon: 'assignment',
           mobilePrimary: true,
         },
+        {
+          id: 'library',
+          label: 'المكتبة الرقمية ونماذج الوزارة',
+          labelEn: 'Digital Library',
+          icon: 'menu_book',
+        },
       ],
     },
     {
@@ -391,15 +400,27 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
         onSelect={(id) => setActiveTab(id as ParentTab)}
         categories={parentCategories}
         quickActions={parentQuickActions}
-        notifications={data.notices
-          .filter((n) => !n.read)
-          .slice(0, 5)
-          .map((n) => ({
-            id: n.id,
-            title: n.title,
-            subtitle: n.body,
-            onClick: () => setActiveTab('notices'),
-          }))}
+        customBell={
+          <NotificationBell
+            token={token}
+            userId={data.parent.email}
+            parentId={data.parent.email}
+            role="parent"
+            schoolName={data.school.name}
+            seatNumbers={data.children.map((c) => c.student.seatNumber)}
+            onNavigateTab={(tabId) => setActiveTab(tabId as ParentTab)}
+            fallbackItems={data.notices
+              .filter((n) => !n.read)
+              .slice(0, 5)
+              .map((n) => ({
+                id: n.id,
+                title: n.title,
+                subtitle: n.body,
+                onClick: () => setActiveTab('notices'),
+              }))}
+          />
+        }
+        syncToken={token}
         mobilePrimaryIds={['schedule', 'homework', 'results', 'finance']}
         footerMetaLabel="الفصل الدراسي النشط"
         footerMetaValue={data.schoolSettings.activeSemester}
@@ -416,6 +437,16 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
             <span>{data.schoolSettings.schoolAnnouncement}</span>
           </div>
         )}
+
+        <PushPermissionBanner
+          token={token}
+          role="parent"
+          userId={data.parent.email}
+          parentId={data.parent.email}
+          schoolName={data.school.name}
+          seatNumbers={data.children.map((c) => c.student.seatNumber)}
+          onNavigateTab={(tabId) => setActiveTab(tabId as ParentTab)}
+        />
 
         <BiometricEnrollCard
           token={token}
@@ -1258,6 +1289,14 @@ export const ParentDashboard: React.FC<ParentDashboardProps> = ({
               </>
             )}
           </>
+        )}
+
+        {activeTab === 'library' && (
+          <DigitalLibraryModule
+            token={token}
+            role="parent"
+            defaultGrade={activeChild?.student.grade || 'all'}
+          />
         )}
       </DashboardShell>
 

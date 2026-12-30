@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, Search, ShieldAlert, Unlock } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { emitSaveFeedback } from '../utils/feedbackBus';
@@ -63,6 +63,12 @@ import { SchoolMobileAppGate } from './SchoolMobileAppGate';
 import { PrincipalTransfersTab } from './PrincipalTransfersTab';
 import { SmartAttendanceScanner } from './SmartAttendanceScanner';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
+import { AdminNotificationBell } from './AdminNotificationBell';
+const PrincipalAnalyticsTab = lazy(() =>
+  import('./PrincipalAnalyticsTab').then((m) => ({ default: m.PrincipalAnalyticsTab }))
+);
+import { DigitalLibraryModule } from './DigitalLibraryModule';
+import { ArticlesBlogModule } from './ArticlesBlogModule';
 import { ATTENDANCE_MODES, sanitizeAttendanceMode } from '../utils/operationsUtils';
 import type { AttendanceMode, DailyDiaryEntry } from '../types';
 import { PrincipalFinanceTab } from './PrincipalFinanceTab';
@@ -75,7 +81,9 @@ import { PrincipalSiteBuilderTab } from './PrincipalSiteBuilderTab';
 import { PrincipalAdmissionsInbox } from './PrincipalAdmissionsInbox';
 import { RapidGradeEntryWorkspace } from './RapidGradeEntryWorkspace';
 import { ThreeMonthAssessmentSheet } from './ThreeMonthAssessmentSheet';
-import { VirtualClassroom } from './VirtualClassroom';
+const VirtualClassroom = lazy(() =>
+  import('./VirtualClassroom').then((m) => ({ default: m.VirtualClassroom }))
+);
 import {
   buildSchoolBackupFilename,
   validateSchoolBackupPayload,
@@ -154,6 +162,9 @@ type PrincipalNav =
   | 'hr'
   | 'notifications'
   | 'site'
+  | 'articles'
+  | 'analytics'
+  | 'library'
   | 'mobile-app'
   | 'security'
   | 'settings';
@@ -1432,6 +1443,24 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
           badge: (data.transferRequestsCount || 0) > 0 ? data.transferRequestsCount : undefined,
         },
         {
+          id: 'analytics',
+          label: 'التحليل الأكاديمي الذكي',
+          labelEn: 'AI Academic Analytics',
+          icon: 'insights',
+        },
+        {
+          id: 'library',
+          label: 'المكتبة الرقمية',
+          labelEn: 'Digital Library',
+          icon: 'menu_book',
+        },
+        {
+          id: 'articles',
+          label: 'مقالات وأخبار المدرسة',
+          labelEn: 'School Articles',
+          icon: 'article',
+        },
+        {
           id: 'id-cards',
           label: 'بطاقات الطلاب الذكية (QR)',
           labelEn: 'Student ID Cards (QR)',
@@ -1603,6 +1632,28 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
         onSelect={(id) => setActiveNav(id as PrincipalNav)}
         categories={principalCategories}
         quickActions={principalQuickActions}
+        customBell={
+          <AdminNotificationBell
+            token={token}
+            role="principal"
+            schoolName={data.school.name}
+            userId={session.email || session.name}
+            onNavigateTab={(tabId) => {
+              const map: Record<string, PrincipalNav> = {
+                admissions: 'admissions',
+                transfers: 'transfers',
+                finance: 'finance',
+                attendance: 'attendance',
+                'control-review': 'grades',
+                'site-builder': 'articles',
+                analytics: 'analytics',
+                library: 'library',
+              };
+              setActiveNav(map[tabId] || (tabId as PrincipalNav));
+            }}
+          />
+        }
+        syncToken={token}
         mobilePrimaryIds={['overview', 'students', 'grades', 'finance']}
         footerMetaLabel="الفصل الدراسي النشط"
         footerMetaValue={data.schoolSettings.activeSemester}
@@ -2645,16 +2696,24 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
             </div>
 
             {activeMonitorVc && (
-              <VirtualClassroom
-                roomName={activeMonitorVc.roomName}
-                userId={session.email || session.name}
-                userName={`${session.name} (إدارة المدرسة)`}
-                role="teacher"
-                authToken={token}
-                sessionTitle={activeMonitorVc.title}
-                subjectName={activeMonitorVc.subjectName}
-                onLeave={() => setActiveMonitorVc(null)}
-              />
+              <Suspense
+                fallback={
+                  <div className="p-8 text-center rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant text-sm font-semibold">
+                    جاري تجهيز قاعة البث المباشر...
+                  </div>
+                }
+              >
+                <VirtualClassroom
+                  roomName={activeMonitorVc.roomName}
+                  userId={session.email || session.name}
+                  userName={`${session.name} (إدارة المدرسة)`}
+                  role="teacher"
+                  authToken={token}
+                  sessionTitle={activeMonitorVc.title}
+                  subjectName={activeMonitorVc.subjectName}
+                  onLeave={() => setActiveMonitorVc(null)}
+                />
+              </Suspense>
             )}
           </section>
         )}
@@ -3632,6 +3691,8 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
             onDeleteNews={handleDeleteNews}
             onOpenSchoolSite={onOpenSchoolSite}
             onError={showError}
+            token={token}
+            principalName={data.schoolSettings.principalName || 'مدير المدرسة'}
           />
         )}
 
@@ -4290,6 +4351,39 @@ export const SchoolPrincipalDashboard: React.FC<SchoolPrincipalDashboardProps> =
             }
             activeSemester={data.schoolSettings.activeSemester}
             onAuthError={onAuthError}
+          />
+        )}
+
+        {activeNav === 'analytics' && (
+          <Suspense
+            fallback={
+              <div className="p-8 text-center rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant text-sm font-semibold">
+                جاري تحميل التحليلات والتقارير الذكية...
+              </div>
+            }
+          >
+            <PrincipalAnalyticsTab
+              token={token}
+              students={data.students}
+              grades={data.gradeLevels.map((g) => g.name)}
+              academicYear={
+                data.academicYears.find((y) => y.status === 'نشط')?.label || '2025 - 2026'
+              }
+            />
+          </Suspense>
+        )}
+
+        {activeNav === 'library' && (
+          <DigitalLibraryModule token={token} role="principal" canUpload />
+        )}
+
+        {activeNav === 'articles' && (
+          <ArticlesBlogModule
+            mode="school"
+            schoolSlug={data.school.subdomain}
+            adminMode
+            token={token}
+            currentUser={{ name: data.schoolSettings.principalName || 'إدارة المدرسة', role: 'principal' }}
           />
         )}
       </DashboardShell>

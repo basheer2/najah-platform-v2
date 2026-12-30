@@ -21,6 +21,7 @@ import {
   getRadiusClass,
 } from '../utils/themeDesign';
 import { BrandLogo } from './BrandLogo';
+import { ArticlesBlogModule } from './ArticlesBlogModule';
 
 interface PrincipalSiteBuilderTabProps {
   school: School;
@@ -49,6 +50,8 @@ interface PrincipalSiteBuilderTabProps {
   onDeleteNews: (postId: string) => Promise<void>;
   onOpenSchoolSite?: (slug: string) => void;
   onError: (msg: string) => void;
+  token?: string | null;
+  principalName?: string;
 }
 
 export const PrincipalSiteBuilderTab: React.FC<PrincipalSiteBuilderTabProps> = ({
@@ -67,6 +70,8 @@ export const PrincipalSiteBuilderTab: React.FC<PrincipalSiteBuilderTabProps> = (
   onDeleteNews,
   onOpenSchoolSite,
   onError,
+  token = null,
+  principalName,
 }) => {
   const [galleryTitle, setGalleryTitle] = useState('');
   const [galleryImageUrl, setGalleryImageUrl] = useState(imagePresets[0]?.url || '');
@@ -1324,6 +1329,27 @@ export const PrincipalSiteBuilderTab: React.FC<PrincipalSiteBuilderTabProps> = (
           </div>
         </section>
       </div>
+
+      {/* Featured School Articles & Spotlight Order Manager */}
+      {token && (
+        <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-xl p-gutter-lg">
+          <div className="mb-4 pb-3 border-b border-light-outline-variant">
+            <h3 className="font-title text-title-lg text-light-on-surface">
+              إدارة مقالات وأخبار المدرسة (التثبيت وترتيب العرض أعلى الصفحة)
+            </h3>
+            <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
+              ثبّت أهم مقال ليظهر في بطاقة الصدارة الكبيرة أعلى صفحة المدرسة، ورتّب بقية المقالات باستخدام أزرار التقديم والتأخير.
+            </p>
+          </div>
+          <ArticlesBlogModule
+            mode="school"
+            schoolSlug={school.subdomain}
+            adminMode
+            token={token}
+            currentUser={{ name: principalName || 'مدير المدرسة', role: 'principal' }}
+          />
+        </section>
+      )}
     </div>
   );
 };

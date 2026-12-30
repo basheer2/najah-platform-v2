@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { apiFetch, ApiError } from '../api/client';
 import type {
   AssignmentItem,
@@ -21,10 +21,15 @@ import { HomeworkQuizManager } from './HomeworkQuizManager';
 import { SingleStudentIdCard } from './StudentIdCard';
 import { PrintCertificateModal } from './PrintCertificateModal';
 import { StudentTransferRequestModal } from './StudentTransferRequestModal';
-import { VirtualClassroom } from './VirtualClassroom';
+const VirtualClassroom = lazy(() =>
+  import('./VirtualClassroom').then((m) => ({ default: m.VirtualClassroom }))
+);
 import { useLocale } from '../contexts/LocaleContext';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
 import { PaymentVoucherModal } from './PaymentVoucherModal';
+import { NotificationBell } from './NotificationBell';
+import { PushPermissionBanner } from './PushPermissionBanner';
+import { DigitalLibraryModule } from './DigitalLibraryModule';
 import { buildVoucherWhatsAppHref } from '../utils/operationsUtils';
 import type { DailyDiaryEntry } from '../types';
 import {
@@ -77,7 +82,7 @@ interface StudentDashboardData {
   biometricRegistered?: boolean;
 }
 
-type StudentTab = 'home' | 'timetable' | 'recorded' | 'assignments' | 'current-result' | 'finance' | 'id-card';
+type StudentTab = 'home' | 'timetable' | 'recorded' | 'assignments' | 'library' | 'current-result' | 'finance' | 'id-card';
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   token,
@@ -386,6 +391,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           icon: 'assignment',
           mobilePrimary: true,
         },
+        {
+          id: 'library',
+          label: 'المكتبة الرقمية ونماذج الوزارة',
+          labelEn: 'Digital Library',
+          icon: 'menu_book',
+        },
       ],
     },
     {
@@ -475,18 +486,29 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         onSelect={(id) => setActiveTab(id as StudentTab)}
         categories={studentCategories}
         quickActions={studentQuickActions}
-        notifications={
-          liveClassesCount > 0
-            ? [
-                {
-                  id: 'live-now',
-                  title: `يوجد (${liveClassesCount}) حصة بث مباشر نشطة الآن!`,
-                  subtitle: 'اضغط للانضمام الفوري إلى الحصة المباشرة.',
-                  onClick: () => scrollToSection('live-classroom-section'),
-                },
-              ]
-            : []
+        customBell={
+          <NotificationBell
+            token={token}
+            userId={student.academicId || student.seatNumber}
+            role="student"
+            schoolName={student.schoolName}
+            seatNumbers={[student.seatNumber]}
+            onNavigateTab={(tabId) => setActiveTab(tabId as StudentTab)}
+            fallbackItems={
+              liveClassesCount > 0
+                ? [
+                    {
+                      id: 'live-now',
+                      title: `يوجد (${liveClassesCount}) حصة بث مباشر نشطة الآن!`,
+                      subtitle: 'اضغط للانضمام الفوري إلى الحصة المباشرة.',
+                      onClick: () => scrollToSection('live-classroom-section'),
+                    },
+                  ]
+                : []
+            }
+          />
         }
+        syncToken={token}
         mobilePrimaryIds={['home', 'assignments', 'current-result', 'finance']}
         footerMetaLabel="الرقم الأكاديمي"
         footerMetaValue={student.academicId}
@@ -531,6 +553,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
           </div>
         </header>
+
+        <PushPermissionBanner
+          token={token}
+          role="student"
+          userId={student.academicId || student.seatNumber}
+          schoolName={student.schoolName}
+          seatNumbers={[student.seatNumber]}
+          onNavigateTab={(tabId) => setActiveTab(tabId as typeof activeTab)}
+        />
 
         {activeTab === 'home' && (
           <>
@@ -690,16 +721,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                   {/* Active Real LiveKit Room or Interactive Slides */}
                   {activeVirtualClass && classroomViewMode === 'livekit' ? (
-                    <VirtualClassroom
-                      roomName={activeVirtualClass.roomName}
-                      userId={student.academicId || student.seatNumber || session.email}
-                      userName={student.name || session.name}
-                      role="student"
-                      authToken={token}
-                      sessionTitle={activeVirtualClass.title}
-                      subjectName={activeVirtualClass.subjectName}
-                      onLeave={handleLeaveLiveRoom}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="p-8 text-center rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant text-sm font-semibold">
+                          جاري تجهيز قاعة البث المباشر...
+                        </div>
+                      }
+                    >
+                      <VirtualClassroom
+                        roomName={activeVirtualClass.roomName}
+                        userId={student.academicId || student.seatNumber || session.email}
+                        userName={student.name || session.name}
+                        role="student"
+                        authToken={token}
+                        sessionTitle={activeVirtualClass.title}
+                        subjectName={activeVirtualClass.subjectName}
+                        onLeave={handleLeaveLiveRoom}
+                      />
+                    </Suspense>
                   ) : (
                     <article className="bg-dark-surface text-dark-on-surface border border-dark-outline-variant rounded-lg p-gutter-md md:p-gutter-lg flex flex-col gap-gutter-md">
                       <div className="flex flex-wrap items-center justify-between gap-gutter-sm pb-gutter-sm border-b border-dark-outline-variant">
@@ -1725,6 +1764,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               showPrintButton
             />
           </section>
+        )}
+
+        {activeTab === 'library' && (
+          <DigitalLibraryModule
+            token={token}
+            role="student"
+            defaultGrade={student.grade || 'all'}
+          />
         )}
       </DashboardShell>
 

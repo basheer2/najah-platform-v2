@@ -49,6 +49,9 @@ import { CloudPersistenceCard } from './CloudPersistenceCard';
 import { DriveBackupController } from './DriveBackupController';
 import { AIChatSettingsPanel } from './AIChatSettingsPanel';
 import { SchoolApkBuilderPanel } from './SchoolApkBuilderPanel';
+import { AdminNotificationBell } from './AdminNotificationBell';
+import { ArticlesBlogModule } from './ArticlesBlogModule';
+import { DigitalLibraryModule } from './DigitalLibraryModule';
 import { emitSaveFeedback } from '../utils/feedbackBus';
 import { playSavePopChime, setGlobalSoundEnabled } from '../utils/soundEffects';
 import { useLocale } from '../contexts/LocaleContext';
@@ -92,6 +95,8 @@ type OwnerNav =
   | 'domains'
   | 'mobile-app'
   | 'reset-requests'
+  | 'blog'
+  | 'library'
   | 'access'
   | 'settings';
 
@@ -1158,6 +1163,18 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           labelEn: 'Android APK Builder',
           icon: 'android',
         },
+        {
+          id: 'blog',
+          label: 'المدونة والمقالات التعليمية',
+          labelEn: 'Educational Blog',
+          icon: 'article',
+        },
+        {
+          id: 'library',
+          label: 'المكتبة الرقمية ونماذج الوزارة',
+          labelEn: 'Digital Library',
+          icon: 'menu_book',
+        },
       ],
     },
     {
@@ -1304,6 +1321,25 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         categories={ownerCategories}
         quickActions={ownerQuickActions}
         notifications={ownerNotifications}
+        customBell={
+          <AdminNotificationBell
+            token={token}
+            role="owner"
+            userId="owner"
+            onNavigateTab={(tabId) => {
+              const map: Record<string, OwnerNav> = {
+                registrations: 'join-requests',
+                'ai-leads': 'landing',
+                schools: 'schools',
+                blog: 'blog',
+                overview: 'overview',
+              };
+              const next = map[tabId] || (tabId as OwnerNav);
+              setActiveNav(next);
+            }}
+          />
+        }
+        syncToken={token}
         mobilePrimaryIds={['overview', 'join-requests', 'schools', 'billing']}
         footerMetaLabel="العام الدراسي المرجعي"
         footerMetaValue={data.platformSettings.activeAcademicYear}
@@ -4811,6 +4847,19 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             </section>
           </form>
           </div>
+        )}
+
+        {activeNav === 'blog' && (
+          <ArticlesBlogModule
+            mode="platform"
+            adminMode
+            token={token}
+            currentUser={{ name: 'مالك المنصة', role: 'owner' }}
+          />
+        )}
+
+        {activeNav === 'library' && (
+          <DigitalLibraryModule token={token} role="owner" canUpload />
         )}
       </DashboardShell>
 

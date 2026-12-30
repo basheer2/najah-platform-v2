@@ -1263,5 +1263,186 @@ export interface StudentIdCardTemplate {
   footerNotice: string;
 }
 
+// ────────────────────────────────────────────────────────────
+// Executive & User Notification Center Types
+// ────────────────────────────────────────────────────────────
+export type NotificationPriority = 'normal' | 'priority' | 'urgent';
 
+export type NotificationCategory =
+  | 'registration'
+  | 'subscription'
+  | 'apk_build'
+  | 'ai_lead'
+  | 'admission'
+  | 'transfer'
+  | 'finance'
+  | 'grades'
+  | 'attendance'
+  | 'library'
+  | 'article_comment'
+  | 'system';
+
+export interface PlatformNotificationItem {
+  id: string;
+  targetRole: UserRole;
+  schoolName?: string; // scoped to school for principal/teacher/control/student/parent
+  targetSeatNumbers?: string[]; // optional targeting for student/parent
+  category: NotificationCategory;
+  priority: NotificationPriority;
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+  targetTab?: string;
+  entityId?: string;
+  readByUserIds: string[];
+  createdAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Digital Library & Yemeni Ministerial Exam Models Types
+// ────────────────────────────────────────────────────────────
+export type LibraryResourceType =
+  | 'pdf_summary'
+  | 'worksheet'
+  | 'ministerial_exam'
+  | 'reference_book';
+
+export interface DigitalLibraryItem {
+  id: string;
+  scope: 'platform' | 'school';
+  schoolName?: string; // undefined when platform-wide (e.g. ministerial exam models)
+  title: string;
+  description: string;
+  resourceType: LibraryResourceType;
+  grade: string;
+  subject: string;
+  academicYear: string;
+  fileUrl: string;
+  fileName?: string;
+  fileSizeLabel?: string;
+  downloadCount: number;
+  uploadedBy: string;
+  uploadedByRole: UserRole;
+  createdAt: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Interactive Educational Articles & Blog Types
+// ────────────────────────────────────────────────────────────
+export type ArticleScope = 'platform' | 'school';
+
+export interface ArticleComment {
+  id: string;
+  articleId: string;
+  authorName: string;
+  authorRole: string; // e.g., 'student' | 'parent' | 'teacher' | 'principal' | 'owner' | 'visitor'
+  authorRoleLabelAr: string;
+  authorRoleLabelEn: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface ArticlePost {
+  id: string;
+  scope: ArticleScope;
+  schoolName?: string;
+  schoolSlug?: string;
+  title: string;
+  summary: string;
+  content: string;
+  category: string;
+  coverImageUrl?: string;
+  authorName: string;
+  authorRole: UserRole;
+  commentsEnabled: boolean;
+  published: boolean;
+  likesCount: number;
+  likedByIds: string[];
+  comments: ArticleComment[];
+  pinned?: boolean;
+  displayOrder?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// Offline-First Sync Queue Types
+// ────────────────────────────────────────────────────────────
+export type OfflineQueueActionType = 'attendance' | 'assessment_bulk';
+
+export interface OfflineSyncQueueItem {
+  id: string;
+  type: OfflineQueueActionType;
+  endpoint: string;
+  method: 'POST' | 'PUT' | 'PATCH';
+  payload: Record<string, unknown>;
+  schoolName?: string;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
+// ────────────────────────────────────────────────────────────
+// AI Academic Performance Insights Types
+// ────────────────────────────────────────────────────────────
+export interface AiSubjectPassMetric {
+  subject: string;
+  studentsEvaluated: number;
+  passedCount: number;
+  failedCount: number;
+  passRate: number;
+  avgScore: number;
+}
+
+export interface AiAtRiskStudent {
+  seatNumber: string;
+  name: string;
+  grade: string;
+  percentage: number;
+  failedSubjects: string[];
+  attendanceRate: number;
+  guardianPhone?: string;
+  riskReason: string;
+}
+
+export interface AiGradeAnalysisResult {
+  generatedAt: string;
+  model: string;
+  gradeFilter: string;
+  totalStudents: number;
+  overallPassRate: number;
+  subjectMetrics: AiSubjectPassMetric[];
+  weakSubjects: string[];
+  atRiskStudents: AiAtRiskStudent[];
+  executiveSummaryAr: string;
+  executiveSummaryEn: string;
+  recommendationsAr: string[];
+  recommendationsEn: string[];
+}
+
+// ────────────────────────────────────────────────────────────
+// Background Push Notification Subscription Types
+// ────────────────────────────────────────────────────────────
+export type PushPlatformType = 'web' | 'capacitor';
+
+export interface PushSubscriptionKeys {
+  p256dh: string;
+  auth: string;
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  role: UserRole;
+  schoolName?: string;
+  seatNumbers?: string[];
+  platform: PushPlatformType;
+  endpoint?: string;
+  keys?: PushSubscriptionKeys;
+  fcmToken?: string;
+  userAgent?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 

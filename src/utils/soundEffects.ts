@@ -560,3 +560,25 @@ function playToggleOnClick(): void {
     // Graceful no-op
   }
 }
+
+/**
+ * Subtle bell chime for incoming admin/user notifications. Respects both
+ * Platform Owner global sound switch and individual user mute preference.
+ */
+export function playNotificationChime(isUrgent = false): void {
+  if (!canPlay(isUrgent ? 'notif-urgent' : 'notif-normal', 1500)) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (isUrgent) {
+      scheduleTone(ctx, 880, 0, 0.12, 0.065, 'sine');
+      scheduleTone(ctx, 1174.66, 0.12, 0.22, 0.075, 'sine');
+    } else {
+      scheduleTone(ctx, 783.99, 0, 0.14, 0.05, 'sine');
+      scheduleTone(ctx, 1046.5, 0.1, 0.2, 0.05, 'sine');
+    }
+  } catch {
+    // Graceful no-op
+  }
+}
+

@@ -23,6 +23,7 @@ import {
   playAttendanceChime,
   sanitizeAttendanceMode,
 } from '../utils/operationsUtils';
+import { isProbablyNetworkError, queueOfflineAction } from '../utils/offlineSync';
 
 interface SmartAttendanceScannerProps {
   role: 'principal' | 'teacher' | 'supervisor' | 'control';
@@ -200,13 +201,41 @@ export const SmartAttendanceScanner: React.FC<SmartAttendanceScannerProps> = ({
         setCapturedMalePhotoUrl('');
         onRecorded(res);
       } catch (err) {
-        setFeedback({
-          type: 'err',
-          text:
-            err instanceof ApiError
-              ? err.message
-              : 'تعذر تسجيل الحضور حالياً. يرجى المحاولة مجدداً.',
-        });
+        if (isProbablyNetworkError(err)) {
+          await queueOfflineAction({
+            type: 'attendance',
+            endpoint,
+            method: 'POST',
+            payload: {
+              seatNumber: student.seatNumber,
+              status,
+              present: status === 'حاضر' || status === 'متأخر' || status === 'بعذر مقبول',
+              arrivalTime,
+              verificationMethod: method,
+              note:
+                method === 'qr'
+                  ? `مسح QR (${arrivalTime}) [محلي]`
+                  : method === 'male_photo'
+                    ? `مطابقة صورة الطالب (${arrivalTime}) [محلي]`
+                    : `تسجيل يدوي (${arrivalTime}) [محلي]`,
+            },
+          });
+          playAttendanceChime('success');
+          setFeedback({
+            type: 'ok',
+            text: `وضع عدم الاتصال: تم حفظ تحضير ${student.name} كـ "${status}" محلياً وسيتم رفعه تلقائياً عند عودة الإنترنت.`,
+          });
+          setMatchedMaleStudent(null);
+          setCapturedMalePhotoUrl('');
+        } else {
+          setFeedback({
+            type: 'err',
+            text:
+              err instanceof ApiError
+                ? err.message
+                : 'تعذر تسجيل الحضور حالياً. يرجى المحاولة مجدداً.',
+          });
+        }
       } finally {
         setSubmittingSeat(null);
       }

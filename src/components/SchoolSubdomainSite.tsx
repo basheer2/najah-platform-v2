@@ -24,6 +24,7 @@ import { BrandLogo } from './BrandLogo';
 import { shouldShowSchoolApkDownloadButton } from '../utils/schoolOperationsV2';
 import { SoundToggle } from './SoundToggle';
 import { AIChatWidget } from './AIChatWidget';
+import { ArticlesBlogModule } from './ArticlesBlogModule';
 import {
   PublicGradingRulesSummary,
   PublicResultLookupSection,
@@ -1346,7 +1347,36 @@ export const SchoolSubdomainSite: React.FC<SchoolSubdomainSiteProps> = ({
       )}
 
       <main className="flex-1">
-        {orderedSections.map((sec) => renderSection(sec.id, sec.type))}
+        {(() => {
+          const heroRendered = orderedSections.some((sec) => sec.type === 'hero');
+          const articlesShowcase = (
+            <section
+              key="school-articles"
+              id="school-articles"
+              className="py-10 lg:py-12 bg-light-surface-container-low/50 border-b border-light-outline-variant/60 no-print"
+            >
+              <div className="max-w-7xl mx-auto px-gutter-md lg:px-gutter-lg">
+                <ArticlesBlogModule
+                  mode="school"
+                  schoolSlug={slug}
+                  layout="magazine"
+                  primaryColor={safePrimary}
+                  accentColor={safeAccent}
+                />
+              </div>
+            </section>
+          );
+          return orderedSections.flatMap((sec, idx) => {
+            const node = renderSection(sec.id, sec.type);
+            if (sec.type === 'hero') {
+              return [node, articlesShowcase];
+            }
+            if (!heroRendered && idx === 0) {
+              return [articlesShowcase, node];
+            }
+            return [node];
+          });
+        })()}
       </main>
 
       {/* News Post Detail Modal */}

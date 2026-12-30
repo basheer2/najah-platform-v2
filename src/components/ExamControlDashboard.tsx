@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, Search, ShieldAlert, Unlock } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { emitSaveFeedback } from '../utils/feedbackBus';
+import { NotificationBell } from './NotificationBell';
 import type {
   AcademicPeriodLock,
   AcademicSemester,
@@ -736,13 +737,28 @@ export const ExamControlDashboard: React.FC<ExamControlDashboardProps> = ({
                 : `رصد محصلة أعمال السنة (${gradingRules.maxCourseworkPerTerm}) والاختبار (${gradingRules.maxExamPerTerm}) · حد النجاح للفصل الواحد: ${gradingRules.termPassThreshold} درجة.`}
             </p>
           </div>
-          <div className="inline-flex items-center gap-gutter-sm px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant self-start sm:self-auto">
-            <span className="material-symbols-outlined text-title-md text-light-secondary" aria-hidden="true">
-              admin_panel_settings
-            </span>
-            <span className="font-label text-label-md text-light-on-surface">
-              {ROLE_LABELS_AR[session.role]}: {session.name}
-            </span>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <NotificationBell
+              token={token}
+              role={session.role}
+              userId={session.email || session.name}
+              schoolName={session.schoolName}
+              onNavigateTab={(tabId) => {
+                if (tabId === 'attendance') {
+                  setActiveNav('attendance');
+                } else if (tabId === 'grades' || tabId === 'control') {
+                  setActiveNav('control');
+                }
+              }}
+            />
+            <div className="inline-flex items-center gap-gutter-sm px-3 py-2 rounded-md bg-light-surface-container-lowest border border-light-outline-variant">
+              <span className="material-symbols-outlined text-title-md text-light-secondary" aria-hidden="true">
+                admin_panel_settings
+              </span>
+              <span className="font-label text-label-md text-light-on-surface">
+                {ROLE_LABELS_AR[session.role]}: {session.name}
+              </span>
+            </div>
           </div>
         </header>
 

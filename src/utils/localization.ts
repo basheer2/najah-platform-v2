@@ -230,7 +230,33 @@ export const SUBJECT_LABELS_EN: Record<string, string> = {
   'القرآن الكريم': 'Holy Quran',
   'التربية الإسلامية': 'Islamic Studies',
   'الاجتماعيات': 'Social Studies',
+  'الدراسات الاجتماعية': 'Social Studies',
+  'العلوم': 'Science',
+  'التاريخ': 'History',
+  'الجغرافيا': 'Geography',
+  'الوطنية': 'Civic Education',
+  'التربية الوطنية': 'Civic Education',
   'الحاسوب': 'Computer Science',
+  'تكنولوجيا المعلومات': 'Information Technology',
+  'التربية الفنية': 'Art Education',
+  'التربية البدنية': 'Physical Education',
+  'الفلسفة': 'Philosophy',
+};
+
+export const ATTENDANCE_STATUS_EN: Record<string, string> = {
+  'حاضر': 'Present',
+  'غائب': 'Absent',
+  'متأخر': 'Late',
+  'بعذر مقبول': 'Excused',
+  'إجازة بعذر': 'Excused Leave',
+  'غياب بدون عذر': 'Unexcused Absence',
+};
+
+export const LIBRARY_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
+  pdf_summary: { ar: 'ملخص PDF', en: 'PDF Summary' },
+  worksheet: { ar: 'ورقة عمل / تدريبات', en: 'Worksheet' },
+  ministerial_exam: { ar: 'نموذج اختبار وزاري', en: 'Ministerial Exam Model' },
+  reference_book: { ar: 'مرجع دراسي', en: 'Reference Book' },
 };
 
 export function localizeGrade(grade: string, lang: AppLanguage): string {
@@ -269,3 +295,15 @@ export function localizeSubject(subject: string, lang: AppLanguage): string {
   if (lang === 'ar') return subject;
   return SUBJECT_LABELS_EN[subject] || subject;
 }
+
+export function localizeAttendanceStatus(status: string, lang: AppLanguage): string {
+  if (lang === 'ar') return status;
+  return ATTENDANCE_STATUS_EN[status] || status;
+}
+
+export function localizeLibraryType(type: string, lang: AppLanguage): string {
+  const entry = LIBRARY_TYPE_LABELS[type];
+  if (!entry) return type;
+  return lang === 'en' ? entry.en : entry.ar;
+}
+

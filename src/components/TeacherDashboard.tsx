@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Lock, Search, ShieldAlert } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import type {
@@ -37,10 +37,14 @@ import { DashboardShell, type DashboardNavCategory, type DashboardQuickAction } 
 import { WeeklyTimetableManager } from './WeeklyTimetableManager';
 import { HomeworkQuizManager } from './HomeworkQuizManager';
 import { BrandLogo } from './BrandLogo';
-import { VirtualClassroom } from './VirtualClassroom';
+const VirtualClassroom = lazy(() =>
+  import('./VirtualClassroom').then((m) => ({ default: m.VirtualClassroom }))
+);
 import { SmartAttendanceScanner } from './SmartAttendanceScanner';
 import { DailyDiaryPanel } from './DailyDiaryPanel';
 import { ThreeMonthAssessmentSheet } from './ThreeMonthAssessmentSheet';
+import { NotificationBell } from './NotificationBell';
+import { DigitalLibraryModule } from './DigitalLibraryModule';
 
 interface TeacherDashboardProps {
   token: string;
@@ -83,7 +87,7 @@ interface TeacherDashboardData {
   biometricRegistered: boolean;
 }
 
-type TeacherNav = 'classroom' | 'timetable' | 'homework' | 'grades' | 'attendance' | 'news';
+type TeacherNav = 'classroom' | 'timetable' | 'homework' | 'grades' | 'attendance' | 'library' | 'news';
 
 export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   token,
@@ -393,6 +397,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 icon: 'assignment',
                 mobilePrimary: true,
               },
+              {
+                id: 'library',
+                label: 'المكتبة الرقمية ونماذج الوزارة',
+                labelEn: 'Digital Library',
+                icon: 'menu_book',
+              },
             ],
           },
         ]
@@ -498,6 +508,16 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       onSelect={(id) => setActiveNav(id as TeacherNav)}
       categories={teacherCategories}
       quickActions={teacherQuickActions}
+      customBell={
+        <NotificationBell
+          token={token}
+          role={session.role}
+          userId={session.email || session.name}
+          schoolName={school.name}
+          onNavigateTab={(tabId) => setActiveNav(tabId as TeacherNav)}
+        />
+      }
+      syncToken={token}
       mobilePrimaryIds={mobilePrimaryIds}
       footerMetaLabel={isSupervisor ? 'المشرف' : 'المعلم'}
       footerMetaValue={session.name}
@@ -827,16 +847,24 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
               {activeVirtualClass && (
                 <div className="flex flex-col gap-gutter-md">
-                  <VirtualClassroom
-                    roomName={activeVirtualClass.roomName}
-                    userId={session.email || session.name}
-                    userName={session.name}
-                    role="teacher"
-                    authToken={token}
-                    sessionTitle={activeVirtualClass.title}
-                    subjectName={activeVirtualClass.subjectName}
-                    onLeave={() => setActiveVirtualClass(null)}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="p-8 text-center rounded-lg border border-light-outline-variant bg-light-surface-container-lowest text-light-on-surface-variant text-sm font-semibold">
+                        جاري تجهيز قاعة البث المباشر...
+                      </div>
+                    }
+                  >
+                    <VirtualClassroom
+                      roomName={activeVirtualClass.roomName}
+                      userId={session.email || session.name}
+                      userName={session.name}
+                      role="teacher"
+                      authToken={token}
+                      sessionTitle={activeVirtualClass.title}
+                      subjectName={activeVirtualClass.subjectName}
+                      onLeave={() => setActiveVirtualClass(null)}
+                    />
+                  </Suspense>
 
                   <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-lg p-gutter-md">
                     <h3 className="font-title text-title-md text-light-on-surface mb-2 tabular-nums">
@@ -1306,6 +1334,10 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             activeSemester={data.schoolSettings?.activeSemester || 'الفصل الدراسي الأول'}
             onAuthError={onAuthError}
           />
+        )}
+
+        {activeNav === 'library' && (
+          <DigitalLibraryModule token={token} role={session.role} canUpload />
         )}
     </DashboardShell>
   );

@@ -198,6 +198,62 @@ export const TRANSLATIONS = {
     'dash.actions': 'الإجراءات',
     'dash.status': 'الحالة',
     'dash.date': 'التاريخ',
+
+    // Offline Sync
+    'sync.onlineSynced': 'متصل ومزامن ✓',
+    'sync.syncing': 'جاري المزامنة...',
+    'sync.offlineSaved': 'وضع عدم الاتصال — تم حفظ {count} سجل محلياً',
+    'sync.pendingUpload': '{count} سجل بانتظار المزامنة',
+    'sync.syncNow': 'مزامنة الآن',
+
+    // Notifications
+    'notif.centerTitle': 'مركز الإشعارات التنفيذية',
+    'notif.title': 'الإشعارات والتنبيهات',
+    'notif.tabAll': 'الكل',
+    'notif.tabUnread': 'غير مقروء',
+    'notif.tabPriority': 'عاجل / مالي',
+    'notif.markAllRead': 'تحديد الكل كمقروء',
+    'notif.clearRead': 'مسح المقروء',
+    'notif.empty': 'لا توجد إشعارات جديدة حالياً.',
+    'notif.emptyUnread': 'رائع! جميع الإشعارات مقروءة.',
+    'notif.emptyPriority': 'لا توجد إشعارات عاجلة أو مالية حالياً.',
+
+    // AI Academic Analytics
+    'ai.analyticsTitle': 'التحليل الأكاديمي الذكي',
+    'ai.analyticsSubtitle': 'رسوم بيانية لنسب النجاح وتحديد المواد الضعيفة والطلاب المعرضين للتعثر بالذكاء الاصطناعي.',
+    'ai.runAnalysis': 'تحليل النتائج بالذكاء الاصطناعي',
+    'ai.analyzing': 'جاري تحليل النتائج...',
+    'ai.passRate': 'نسبة النجاح',
+    'ai.weakSubjects': 'المواد التي تحتاج تدخل تعليمي',
+    'ai.atRiskStudents': 'الطلاب المعرضون للتعثر الأكاديمي',
+    'ai.notifyGuardian': 'إرسال تنبيه لولي الأمر',
+    'ai.summaryTitle': 'الملخص التنفيذي',
+    'ai.recommendationsTitle': 'التوصيات المقترحة',
+
+    // Digital Library
+    'lib.title': 'المكتبة الرقمية ونماذج الاختبارات الوزارية',
+    'lib.subtitle': 'ملخصات PDF، أوراق عمل، ونماذج اختبارات وزارية يمنية مصنفة حسب الصف والمادة.',
+    'lib.searchPh': 'ابحث بعنوان الملف أو المادة...',
+    'lib.allTypes': 'جميع الأنواع',
+    'lib.uploadBtn': 'إضافة ملف جديد',
+    'lib.downloadBtn': 'تحميل',
+    'lib.downloads': 'تحميل',
+    'lib.empty': 'لا توجد ملفات مطابقة لمعايير البحث حالياً.',
+
+    // Educational Blog / Articles
+    'blog.platformTitle': 'المقالات والتحديثات التعليمية',
+    'blog.platformSubtitle': 'نصائح تربوية، شروحات المنهج اليمني، وآخر أخبار منصة نجاح.',
+    'blog.schoolTitle': 'أخبار ومقالات المدرسة',
+    'blog.schoolSubtitle': 'تابع فعاليات المدرسة وتفاعل بالإعجاب والتعليقات.',
+    'blog.readMore': 'قراءة المقال كاملاً',
+    'blog.like': 'أعجبني',
+    'blog.shareWhatsapp': 'مشاركة واتساب',
+    'blog.comments': 'التعليقات',
+    'blog.addComment': 'أضف تعليقك',
+    'blog.submitComment': 'نشر التعليق',
+    'blog.commentsDisabled': 'التعليقات موقوفة على هذا المقال.',
+    'blog.newArticle': 'نشر مقال جديد',
+    'blog.empty': 'لا توجد مقالات منشورة حالياً.',
   },
   en: {
     // Global Shell & Navigation
@@ -396,6 +452,62 @@ export const TRANSLATIONS = {
     'dash.actions': 'Actions',
     'dash.status': 'Status',
     'dash.date': 'Date',
+
+    // Offline Sync
+    'sync.onlineSynced': 'Online & Synced ✓',
+    'sync.syncing': 'Syncing...',
+    'sync.offlineSaved': 'Offline — {count} records saved locally',
+    'sync.pendingUpload': '{count} pending sync',
+    'sync.syncNow': 'Sync Now',
+
+    // Notifications
+    'notif.centerTitle': 'Executive Notification Center',
+    'notif.title': 'Notifications & Alerts',
+    'notif.tabAll': 'All',
+    'notif.tabUnread': 'Unread',
+    'notif.tabPriority': 'Priority / Finance',
+    'notif.markAllRead': 'Mark All Read',
+    'notif.clearRead': 'Clear Read',
+    'notif.empty': 'No notifications right now.',
+    'notif.emptyUnread': 'All caught up! No unread notifications.',
+    'notif.emptyPriority': 'No urgent or financial notifications right now.',
+
+    // AI Academic Analytics
+    'ai.analyticsTitle': 'Smart Academic Analytics',
+    'ai.analyticsSubtitle': 'Subject pass-rate charts and AI-powered insights to detect weak subjects and at-risk students.',
+    'ai.runAnalysis': 'Analyze Results with AI',
+    'ai.analyzing': 'Analyzing results...',
+    'ai.passRate': 'Pass Rate',
+    'ai.weakSubjects': 'Subjects Needing Attention',
+    'ai.atRiskStudents': 'At-Risk Students',
+    'ai.notifyGuardian': 'Alert Guardian',
+    'ai.summaryTitle': 'Executive Summary',
+    'ai.recommendationsTitle': 'Recommended Actions',
+
+    // Digital Library
+    'lib.title': 'Digital Library & Ministerial Exam Models',
+    'lib.subtitle': 'PDF summaries, worksheets, and past Yemeni Ministerial exam models organized by grade and subject.',
+    'lib.searchPh': 'Search by title or subject...',
+    'lib.allTypes': 'All Types',
+    'lib.uploadBtn': 'Add Resource',
+    'lib.downloadBtn': 'Download',
+    'lib.downloads': 'downloads',
+    'lib.empty': 'No matching resources found.',
+
+    // Educational Blog / Articles
+    'blog.platformTitle': 'Educational Articles & Updates',
+    'blog.platformSubtitle': 'Study tips, Yemeni curriculum guides, and platform announcements.',
+    'blog.schoolTitle': 'School News & Articles',
+    'blog.schoolSubtitle': 'Follow school activities, like posts, and join the discussion.',
+    'blog.readMore': 'Read Full Article',
+    'blog.like': 'Like',
+    'blog.shareWhatsapp': 'Share on WhatsApp',
+    'blog.comments': 'Comments',
+    'blog.addComment': 'Write a comment',
+    'blog.submitComment': 'Post Comment',
+    'blog.commentsDisabled': 'Comments are disabled for this article.',
+    'blog.newArticle': 'Publish Article',
+    'blog.empty': 'No articles published yet.',
   },
 } as const;
 

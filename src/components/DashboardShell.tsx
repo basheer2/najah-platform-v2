@@ -6,13 +6,18 @@ import {
   ChevronRight,
   LogOut,
   Menu,
+  RefreshCw,
+  Wifi,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { SoundToggle } from './SoundToggle';
+import { QuickStartGuide } from './QuickStartGuide';
 import { useLocale } from '../contexts/LocaleContext';
+import { useOfflineSync } from '../utils/offlineSync';
 
 export interface DashboardNavItem {
   id: string;
@@ -60,6 +65,8 @@ export interface DashboardShellProps {
   categories: DashboardNavCategory[];
   quickActions?: DashboardQuickAction[];
   notifications?: DashboardNotificationItem[];
+  customBell?: React.ReactNode;
+  syncToken?: string | null;
   mobilePrimaryIds?: string[];
   footerMetaLabel?: string;
   footerMetaValue?: string;
@@ -81,6 +88,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   categories,
   quickActions = [],
   notifications = [],
+  customBell,
+  syncToken,
   mobilePrimaryIds,
   footerMetaLabel,
   footerMetaValue,
@@ -89,8 +98,9 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   showCurrency = false,
   children,
 }) => {
-  const { lang, dir } = useLocale();
+  const { lang, dir, t } = useLocale();
   const isEn = lang === 'en';
+  const { isOnline, pendingCount, syncing, syncNow } = useOfflineSync(syncToken);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -428,6 +438,45 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
           {/* Actions */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Live Offline/Online Sync Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isOnline && pendingCount > 0) void syncNow();
+              }}
+              title={
+                !isOnline
+                  ? t('sync.offlineSaved', { count: pendingCount })
+                  : pendingCount > 0
+                  ? t('sync.pendingUpload', { count: pendingCount })
+                  : t('sync.onlineSynced')
+              }
+              className={`hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                !isOnline
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : pendingCount > 0
+                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              }`}
+            >
+              {syncing ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : isOnline ? (
+                <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span className="tabular-nums">
+                {syncing
+                  ? t('sync.syncing')
+                  : !isOnline
+                  ? t('sync.offlineSaved', { count: pendingCount })
+                  : pendingCount > 0
+                  ? t('sync.pendingUpload', { count: pendingCount })
+                  : t('sync.onlineSynced')}
+              </span>
+            </button>
+
             <div className="hidden sm:block">
               <LanguageSwitcher variant="light" showCurrency={showCurrency} compact />
             </div>
@@ -435,9 +484,15 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               <LanguageSwitcher variant="light" compact />
             </div>
 
+            <QuickStartGuide roleBadge={roleBadge} roleBadgeEn={roleBadgeEn} />
+
             <SoundToggle variant="light" />
 
-            {/* Notification Bell */}
+            {/* Notification Bell (custom executive/user bell or default) */}
+            <div className="shrink-0">
+              {customBell ? (
+                customBell
+              ) : (
             <div ref={notifRef} className="relative">
               <button
                 type="button"
@@ -500,6 +555,8 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
                   )}
                 </div>
               )}
+            </div>
+            )}
             </div>
 
             {/* Quick Actions Dropdown */}

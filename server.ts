@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import compression from 'compression';
 import type { NextFunction, Request, Response } from 'express';
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose';
 import { GoogleGenAI } from '@google/genai';
 import nodemailer from 'nodemailer';
+import * as webpush from 'web-push';
 import {
   buildPlatformSystemPrompt,
   buildSchoolSystemPrompt,
@@ -158,7 +160,19 @@ import type {
   ValuePropositionItem,
   VirtualClassSession,
   VirtualClassStatus,
+  PlatformNotificationItem,
+  NotificationCategory,
+  NotificationPriority,
+  DigitalLibraryItem,
+  LibraryResourceType,
+  ArticlePost,
+  ArticleComment,
+  AiGradeAnalysisResult,
+  AiSubjectPassMetric,
+  AiAtRiskStudent,
+  PushSubscriptionRecord,
 } from './src/types.ts';
+import { sortArticlesForDisplay } from './src/utils/articleUtils.ts';
 import {
   buildTransferQrPayload,
   canSchoolUseCustomMobileApp,
@@ -643,6 +657,139 @@ let staffPayrollAdjustments: StaffPayrollAdjustment[] = [];
 let staffSalaryVouchers: StaffSalaryVoucher[] = [];
 let appUpgradeRequests: AppUpgradeRequest[] = [];
 let studentTransferRequests: StudentTransferRequest[] = [];
+let platformNotifications: PlatformNotificationItem[] = [
+  {
+    id: 'notif-seed-owner-1',
+    targetRole: 'owner',
+    category: 'system',
+    priority: 'normal',
+    titleAr: 'مرحباً بك في مركز الإشعارات التنفيذية',
+    titleEn: 'Welcome to the Executive Notification Center',
+    bodyAr: 'ستصلك هنا تنبيهات تسجيل المدارس، إيصالات السداد، طلبات الترقية، وبناء تطبيقات APK تلقائياً.',
+    bodyEn: 'School registrations, payment receipts, upgrade requests, and APK build events will appear here automatically.',
+    targetTab: 'overview',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
+  },
+];
+let digitalLibraryItems: DigitalLibraryItem[] = [
+  {
+    id: 'lib-seed-min-math-12',
+    scope: 'platform',
+    title: 'نموذج اختبار وزاري — الرياضيات (الثالث الثانوي علمي) 2024',
+    description: 'نموذج رسمي من الاختبارات الوزارية السابقة في اليمن لمادة الرياضيات مع توزيع الدرجات.',
+    resourceType: 'ministerial_exam',
+    grade: 'الثالث الثانوي — علمي',
+    subject: 'الرياضيات',
+    academicYear: '2025 - 2026',
+    fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+    fileName: 'yemen-ministerial-math-grade12-2024.pdf',
+    fileSizeLabel: '1.8 MB',
+    downloadCount: 142,
+    uploadedBy: 'منصة نجاح التعليمية',
+    uploadedByRole: 'owner',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
+  },
+  {
+    id: 'lib-seed-min-phys-12',
+    scope: 'platform',
+    title: 'ملخص شامل — قوانين الفيزياء للوحدة الأولى والثانية',
+    description: 'مراجعة مركزة لأهم القوانين والمسائل المتكررة في اختبارات الشهادة الثانوية العامة.',
+    resourceType: 'pdf_summary',
+    grade: 'الثالث الثانوي — علمي',
+    subject: 'الفيزياء',
+    academicYear: '2025 - 2026',
+    fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+    fileName: 'physics-summary-unit1-2.pdf',
+    fileSizeLabel: '1.2 MB',
+    downloadCount: 98,
+    uploadedBy: 'منصة نجاح التعليمية',
+    uploadedByRole: 'owner',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
+  },
+  {
+    id: 'lib-seed-ws-ar-9',
+    scope: 'platform',
+    title: 'ورقة عمل تدريبية — النحو والإعراب (الصف التاسع الأساسي)',
+    description: 'تمارين تطبيقية محلولة للاستعداد للاختبارات الوزارية لمرحلة التعليم الأساسي.',
+    resourceType: 'worksheet',
+    grade: 'الصف التاسع الأساسي',
+    subject: 'اللغة العربية',
+    academicYear: '2025 - 2026',
+    fileUrl: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf',
+    fileName: 'arabic-grammar-grade9-worksheet.pdf',
+    fileSizeLabel: '850 KB',
+    downloadCount: 76,
+    uploadedBy: 'منصة نجاح التعليمية',
+    uploadedByRole: 'owner',
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 12).toISOString(),
+  },
+];
+let articles: ArticlePost[] = [
+  {
+    id: 'art-seed-plat-1',
+    scope: 'platform',
+    title: 'دليل المدارس الذكية في اليمن: كيف تختار نظام الكنترول والتحضير الأنسب؟',
+    summary: 'خطوات عملية تساعد إدارات المدارس على التحول الرقمي السلس وربط أولياء الأمور بالنتائج والحضور اليومي.',
+    content: 'يشهد قطاع التعليم الأهلي والحكومي في اليمن تحولاً متسارعاً نحو الأنظمة السحابية التي تجمع بين الكنترول الدقيق والتحضير اليومي عبر رموز QR.\n\nعند اختيار منصة تعليمية لمدرستك، احرص على توفر ثلاثة معايير رئيسية: العمل دون انقطاع عند ضعف الإنترنت، سهولة واجهة المعلم في رصد درجات المحصلة الشهرية، وأمان حماية شهادات الطلاب وبيانات أولياء الأمور.\n\nتتيح منصة نجاح التعليمية لكل مدرسة موقعها المستقل مع إمكانية متابعة الأقساط الدراسية بالريال اليمني وإصدار سندات قبض وصرف رسمية بضغطة زر.',
+    category: 'تطوير المدارس',
+    authorName: 'فريق منصة نجاح التعليمية',
+    authorRole: 'owner',
+    commentsEnabled: true,
+    published: true,
+    likesCount: 24,
+    likedByIds: [],
+    comments: [
+      {
+        id: 'cmt-seed-1',
+        articleId: 'art-seed-plat-1',
+        authorName: 'أ. خالد الحميري',
+        authorRole: 'principal',
+        authorRoleLabelAr: 'مدير مدرسة',
+        authorRoleLabelEn: 'Principal',
+        content: 'مقال مفيد جداً، خاصة ميزة المزامنة المحلية عند انقطاع الإنترنت.',
+        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
+      },
+    ],
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 36).toISOString(),
+  },
+  {
+    id: 'art-seed-plat-2',
+    scope: 'platform',
+    title: 'استراتيجيات المراجعة الذكية لطلاب الشهادة الثانوية والتاسع الأساسي',
+    summary: 'نصائح مجربة لتنظيم الوقت وحل نماذج الاختبارات الوزارية السابقة بثقة وهدوء.',
+    content: 'يعتمد التفوق في الاختبارات الوزارية على المذاكرة المنظمة وليس على عدد الساعات الطويلة قبل الاختبار بيوم واحد.\n\nابدأ بتحديد المواد التي تحتاج إلى تركيز أعلى، ثم خصص 45 دقيقة يومياً لحل نموذج اختبار وزاري سابق من المكتبة الرقمية، وراجع الأخطاء فوراً مع معلم المادة.\n\nلا تنس أخذ فترات راحة قصيرة والحصول على نوم كافٍ لتعزيز التركيز والذاكرة.',
+    category: 'نصائح للطلاب',
+    authorName: 'وحدة الإرشاد التربوي',
+    authorRole: 'owner',
+    commentsEnabled: true,
+    published: true,
+    likesCount: 38,
+    likedByIds: [],
+    comments: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 18).toISOString(),
+  },
+];
+let pushSubscriptions: PushSubscriptionRecord[] = [];
+let vapidKeys: { publicKey: string; privateKey: string } = {
+  publicKey: (process.env.VAPID_PUBLIC_KEY || '').trim(),
+  privateKey: (process.env.VAPID_PRIVATE_KEY || '').trim(),
+};
+if (!vapidKeys.publicKey || !vapidKeys.privateKey) {
+  const generated = webpush.generateVAPIDKeys();
+  vapidKeys = { publicKey: generated.publicKey, privateKey: generated.privateKey };
+}
+function configureWebPushVapid() {
+  try {
+    const subject = (process.env.VAPID_SUBJECT || 'mailto:support@najah-platform.edu').trim();
+    if (vapidKeys.publicKey && vapidKeys.privateKey) {
+      webpush.setVapidDetails(subject, vapidKeys.publicKey, vapidKeys.privateKey);
+    }
+  } catch (err) {
+    console.warn('Web Push VAPID configuration skipped:', err instanceof Error ? err.message : err);
+  }
+}
+configureWebPushVapid();
 let dailyDiaryEntries: DailyDiaryEntry[] = [
   {
     id: 'diary-seed-1',
@@ -909,6 +1056,10 @@ function buildCurrentMysqlSnapshot() {
       virtualClasses,
       gradeFeeStructures,
       schoolPaymentMethods,
+      platformNotifications,
+      digitalLibraryItems,
+      articles,
+      pushSubscriptions,
       attendance,
       revokedTokenIds: Array.from(revokedTokenIds).slice(-500),
     },
@@ -1005,6 +1156,18 @@ async function initDatabase() {
     if (Array.isArray(meta.schoolPaymentMethods)) {
       schoolPaymentMethods = meta.schoolPaymentMethods as SchoolPaymentMethodConfig[];
     }
+    if (Array.isArray(meta.platformNotifications)) {
+      platformNotifications = meta.platformNotifications as PlatformNotificationItem[];
+    }
+    if (Array.isArray(meta.digitalLibraryItems)) {
+      digitalLibraryItems = meta.digitalLibraryItems as DigitalLibraryItem[];
+    }
+    if (Array.isArray(meta.articles)) {
+      articles = meta.articles as ArticlePost[];
+    }
+    if (Array.isArray(meta.pushSubscriptions)) {
+      pushSubscriptions = meta.pushSubscriptions as PushSubscriptionRecord[];
+    }
     if (meta.attendance && typeof meta.attendance === 'object') {
       Object.assign(attendance, meta.attendance);
     }
@@ -1082,6 +1245,11 @@ function persistDatabaseSync() {
         staffSalaryVouchers,
         appUpgradeRequests,
         studentTransferRequests,
+        platformNotifications,
+        digitalLibraryItems,
+        articles,
+        pushSubscriptions,
+        vapidKeys: !process.env.VAPID_PUBLIC_KEY ? vapidKeys : undefined,
         gradeFeeStructures,
         schoolPaymentMethods,
         studentFeePayments,
@@ -1384,6 +1552,34 @@ function loadDatabaseSync() {
     }
     if (Array.isArray(parsed.studentTransferRequests)) {
       studentTransferRequests = parsed.studentTransferRequests as StudentTransferRequest[];
+    }
+    if (Array.isArray(parsed.platformNotifications)) {
+      platformNotifications = parsed.platformNotifications as PlatformNotificationItem[];
+    }
+    if (Array.isArray(parsed.digitalLibraryItems)) {
+      digitalLibraryItems = parsed.digitalLibraryItems as DigitalLibraryItem[];
+    }
+    if (Array.isArray(parsed.articles)) {
+      articles = parsed.articles as ArticlePost[];
+    }
+    if (Array.isArray(parsed.pushSubscriptions)) {
+      pushSubscriptions = parsed.pushSubscriptions as PushSubscriptionRecord[];
+    }
+    if (
+      (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) &&
+      parsed.vapidKeys &&
+      typeof parsed.vapidKeys === 'object'
+    ) {
+      const savedVapid = parsed.vapidKeys as { publicKey?: string; privateKey?: string };
+      if (
+        typeof savedVapid.publicKey === 'string' &&
+        savedVapid.publicKey.length > 20 &&
+        typeof savedVapid.privateKey === 'string' &&
+        savedVapid.privateKey.length > 20
+      ) {
+        vapidKeys = { publicKey: savedVapid.publicKey, privateKey: savedVapid.privateKey };
+        configureWebPushVapid();
+      }
     }
     if (Array.isArray(parsed.gradeFeeStructures)) {
       const loadedFees = parsed.gradeFeeStructures as GradeFeeStructure[];
@@ -2718,14 +2914,21 @@ async function createServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Enterprise HTTP security headers
+  // Enterprise Gzip compression & HTTP security headers
+  app.use(compression());
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-XSS-Protection', '1; mode=block');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader('Permissions-Policy', 'geolocation=(), camera=*, microphone=*, display-capture=*');
     if (req.path.startsWith('/api')) {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (req.method === 'GET' && (req.path === '/api/public/context' || req.path === '/api/public/articles')) {
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      } else {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
     }
     next();
   });
@@ -2737,6 +2940,204 @@ async function createServer() {
     }
     next();
   });
+
+  const apiGeneralRateLimiter = createRateLimiter('api-general', 240, 60 * 1000);
+  app.use('/api', apiGeneralRateLimiter);
+
+  // Helper: sanitize plain text safely against XSS/control chars
+  function sanitizePlainText(raw: unknown, maxLen = 1500): string {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .replace(/[<>]/g, '')
+      .trim()
+      .slice(0, maxLen);
+  }
+
+  function sanitizeHttpUrl(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
+  // Server-side AES-256-GCM URL encryption key (read from env with ephemeral fallback)
+  const URL_ENC_KEY = crypto
+    .createHash('sha256')
+    .update(process.env.URL_ENCRYPTION_SECRET || SESSION_SECRET || crypto.randomBytes(32).toString('hex'))
+    .digest();
+
+  function encryptServerUrlToken(payload: Record<string, unknown>): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', URL_ENC_KEY, iv);
+    const plaintext = JSON.stringify({ ...payload, iat: Date.now() });
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+  }
+
+  function decryptServerUrlToken(token: string): Record<string, unknown> | null {
+    try {
+      const buf = Buffer.from(token.trim(), 'base64url');
+      if (buf.length < 29) return null;
+      const iv = buf.subarray(0, 12);
+      const tag = buf.subarray(12, 28);
+      const data = buf.subarray(28);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', URL_ENC_KEY, iv);
+      decipher.setAuthTag(tag);
+      const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(decrypted) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+
+  function pushNotification(input: {
+    targetRole: UserRole;
+    schoolName?: string;
+    targetSeatNumbers?: string[];
+    category: NotificationCategory;
+    priority?: NotificationPriority;
+    titleAr: string;
+    titleEn: string;
+    bodyAr: string;
+    bodyEn: string;
+    targetTab?: string;
+    entityId?: string;
+  }): PlatformNotificationItem {
+    const rec: PlatformNotificationItem = {
+      id: `notif-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      targetRole: input.targetRole,
+      schoolName: input.schoolName,
+      targetSeatNumbers: input.targetSeatNumbers,
+      category: input.category,
+      priority: input.priority || 'normal',
+      titleAr: sanitizePlainText(input.titleAr, 160),
+      titleEn: sanitizePlainText(input.titleEn, 160),
+      bodyAr: sanitizePlainText(input.bodyAr, 360),
+      bodyEn: sanitizePlainText(input.bodyEn, 360),
+      targetTab: input.targetTab,
+      entityId: input.entityId,
+      readByUserIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    platformNotifications.unshift(rec);
+    if (platformNotifications.length > 500) {
+      platformNotifications = platformNotifications.slice(0, 500);
+    }
+    // Automatically bridge real-time push alerts to subscribed devices across all roles
+    void dispatchPushToTargets({
+      targetRole: input.targetRole,
+      schoolName: input.schoolName,
+      targetSeatNumbers: input.targetSeatNumbers,
+      title: rec.titleAr,
+      body: rec.bodyAr,
+      tag: `najah-${input.category}-${input.entityId || rec.id}`,
+      url: `/?role=${input.targetRole}${input.targetTab ? `&tab=${encodeURIComponent(input.targetTab)}` : ''}`,
+    });
+    try {
+      persistDatabaseSync();
+    } catch {
+      // non-blocking persistence safety
+    }
+    return rec;
+  }
+
+  function sanitizePushTargetUrl(raw?: unknown): string {
+    if (typeof raw !== 'string' || !raw.trim()) return '/';
+    const val = raw.trim();
+    if (val.startsWith('/') && !val.startsWith('//')) return val.slice(0, 300);
+    return '/';
+  }
+
+  function isAllowedWebPushEndpoint(raw: unknown): raw is string {
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > 1000) return false;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:' || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    } catch {
+      return false;
+    }
+  }
+
+  async function dispatchPushToTargets(input: {
+    targetRole?: UserRole;
+    schoolName?: string;
+    targetSeatNumbers?: string[];
+    title: string;
+    body: string;
+    url?: string;
+    tag?: string;
+  }): Promise<{ sent: number; failed: number }> {
+    const matched = pushSubscriptions.filter((sub) => {
+      if (input.targetRole && sub.role !== input.targetRole) return false;
+      if (input.schoolName && sub.schoolName && sub.schoolName !== input.schoolName) return false;
+      if (input.targetSeatNumbers && input.targetSeatNumbers.length > 0) {
+        if (!sub.seatNumbers || !sub.seatNumbers.some((sn) => input.targetSeatNumbers!.includes(sn))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (matched.length === 0) return { sent: 0, failed: 0 };
+
+    const payloadJson = JSON.stringify({
+      title: sanitizePlainText(input.title, 160),
+      body: sanitizePlainText(input.body, 360),
+      url: sanitizePushTargetUrl(input.url),
+      tag: sanitizePlainText(input.tag || 'najah-alert', 80),
+      icon: '/najah-badge.svg',
+      badge: '/najah-badge.svg',
+    });
+
+    let sent = 0;
+    let failed = 0;
+    const staleIds = new Set<string>();
+
+    await Promise.all(
+      matched.map(async (sub) => {
+        if (sub.platform !== 'web' || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+          return;
+        }
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: sub.endpoint,
+              keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+            },
+            payloadJson,
+            { TTL: 86400, urgency: 'high' }
+          );
+          sent += 1;
+        } catch (err) {
+          failed += 1;
+          const statusCode =
+            err && typeof err === 'object' && 'statusCode' in err
+              ? Number((err as { statusCode?: number }).statusCode)
+              : 0;
+          if (statusCode === 404 || statusCode === 410) {
+            staleIds.add(sub.id);
+          }
+        }
+      })
+    );
+
+    if (staleIds.size > 0) {
+      pushSubscriptions = pushSubscriptions.filter((s) => !staleIds.has(s.id));
+    }
+    return { sent, failed };
+  }
 
   // Immediately persist any successful mutating API request before sending response
   app.use('/api', (req, res, next) => {
@@ -2888,6 +3289,17 @@ async function createServer() {
     if (aiChatLeads.length > 2000) {
       aiChatLeads = aiChatLeads.slice(0, 2000);
     }
+    pushNotification({
+      targetRole: 'owner',
+      category: 'ai_lead',
+      priority: 'normal',
+      titleAr: `زائر جديد سجل عبر Google للمساعد الذكي`,
+      titleEn: `New AI Chatbot visitor signed in`,
+      bodyAr: `${params.name} (${params.email}) بدأ محادثة ${params.scope === 'school' ? `مع مدرسة ${params.schoolName || ''}` : 'مع مساعد المنصة'}.`,
+      bodyEn: `${params.name} (${params.email}) signed in for the ${params.scope === 'school' ? `${params.schoolName || 'school'}` : 'platform'} assistant.`,
+      targetTab: 'ai-leads',
+      entityId: created.id,
+    });
     persistDatabaseSync();
     return created;
   }
@@ -3249,6 +3661,17 @@ async function createServer() {
     };
 
     schoolJoinRequests = [newRequest, ...schoolJoinRequests].slice(0, 200);
+    pushNotification({
+      targetRole: 'owner',
+      category: 'registration',
+      priority: 'priority',
+      titleAr: `طلب تسجيل مدرسة جديدة: ${schoolName}`,
+      titleEn: `New school registration: ${schoolName}`,
+      bodyAr: `الباقة: ${chosenPlan.name} · مرجع الدفع: ${paymentReference} · المدير: ${principalName}`,
+      bodyEn: `Plan: ${chosenPlan.name} · Ref: ${paymentReference} · Principal: ${principalName}`,
+      targetTab: 'registrations',
+      entityId: newRequest.id,
+    });
     addSecurityAudit({
       scope: 'platform',
       actorIdentifier: principalEmail,
@@ -3424,6 +3847,18 @@ async function createServer() {
       submittedAt: new Date().toISOString(),
     };
     studentAdmissions.unshift(application);
+    pushNotification({
+      targetRole: 'principal',
+      schoolName: matchedSchool.name,
+      category: 'admission',
+      priority: 'priority',
+      titleAr: `طلب التحاق جديد: ${application.studentName}`,
+      titleEn: `New admission application: ${application.studentName}`,
+      bodyAr: `الصف: ${application.gradeLevel} · المرجع: ${application.referenceCode} · جوال ولي الأمر: ${application.guardianPhone}`,
+      bodyEn: `Grade: ${application.gradeLevel} · Ref: ${application.referenceCode} · Phone: ${application.guardianPhone}`,
+      targetTab: 'admissions',
+      entityId: application.id,
+    });
     addSecurityAudit({
       scope: 'school',
       schoolName: matchedSchool.name,
@@ -5294,6 +5729,18 @@ async function createServer() {
         recordedBy: studentRecord.name,
       };
       studentFeePayments = [payment, ...studentFeePayments];
+      pushNotification({
+        targetRole: 'principal',
+        schoolName: studentRecord.schoolName,
+        category: 'finance',
+        priority: 'priority',
+        titleAr: `إيصال سداد رسوم من الطالب: ${studentRecord.name}`,
+        titleEn: `Tuition receipt uploaded by ${studentRecord.name}`,
+        bodyAr: `المبلغ: ${amountSar.toLocaleString('en-US')} ر.ي · المرجع: ${paymentReference}`,
+        bodyEn: `Amount: ${amountSar.toLocaleString('en-US')} YER · Ref: ${paymentReference}`,
+        targetTab: 'finance',
+        entityId: payment.id,
+      });
       res.status(201).json({
         payment,
         financeSummary: computeStudentFinanceSummary(studentRecord.schoolName, studentRecord),
@@ -5680,6 +6127,18 @@ async function createServer() {
         recordedBy: `${auth.name} (ولي الأمر)`,
       };
       studentFeePayments = [payment, ...studentFeePayments];
+      pushNotification({
+        targetRole: 'principal',
+        schoolName: auth.schoolName,
+        category: 'finance',
+        priority: 'priority',
+        titleAr: `إيصال سداد من ولي الأمر للطالب: ${st.name}`,
+        titleEn: `Parent uploaded tuition receipt for ${st.name}`,
+        bodyAr: `المبلغ: ${amountSar.toLocaleString('en-US')} ر.ي · المرجع: ${paymentReference}`,
+        bodyEn: `Amount: ${amountSar.toLocaleString('en-US')} YER · Ref: ${paymentReference}`,
+        targetTab: 'finance',
+        entityId: payment.id,
+      });
       res.status(201).json({
         payment,
         financeSummary: computeStudentFinanceSummary(auth.schoolName, st),
@@ -6012,12 +6471,44 @@ async function createServer() {
 
     const body = (req.body || {}) as Record<string, unknown>;
     if (body.status === 'live' || body.status === 'scheduled' || body.status === 'ended') {
+      const wasLive = target.status === 'live';
       target.status = body.status;
       if (body.status === 'live' && !target.startedAt) {
         target.startedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
       }
       if (body.status === 'ended') {
         target.endedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      }
+      if (body.status === 'live' && !wasLive) {
+        const gradeStudents = students
+          .filter((s) => s.schoolName === auth.schoolName && s.grade === target.grade)
+          .map((s) => s.seatNumber);
+        pushNotification({
+          targetRole: 'student',
+          schoolName: auth.schoolName,
+          targetSeatNumbers: gradeStudents.length > 0 ? gradeStudents : undefined,
+          category: 'system',
+          priority: 'priority',
+          titleAr: `بدأت حصة مباشرة الآن: ${target.title}`,
+          titleEn: `Live class started: ${target.title}`,
+          bodyAr: `المعلم ${target.teacherName} بدأ البث المباشر للصف ${target.grade}. اضغط للانضمام.`,
+          bodyEn: `${target.teacherName} started a live session for ${target.grade}.`,
+          targetTab: 'virtual-classes',
+          entityId: target.id,
+        });
+        pushNotification({
+          targetRole: 'parent',
+          schoolName: auth.schoolName,
+          targetSeatNumbers: gradeStudents.length > 0 ? gradeStudents : undefined,
+          category: 'system',
+          priority: 'normal',
+          titleAr: `بدأت حصة مباشرة: ${target.title}`,
+          titleEn: `Live class started: ${target.title}`,
+          bodyAr: `بدأ المعلم ${target.teacherName} بثاً مباشراً للصف ${target.grade}.`,
+          bodyEn: `${target.teacherName} started a live session for ${target.grade}.`,
+          targetTab: 'notices',
+          entityId: target.id,
+        });
       }
     }
     if (typeof body.allowStudentMicOnEntry === 'boolean') {
@@ -6513,6 +7004,17 @@ async function createServer() {
       };
     });
 
+    pushNotification({
+      targetRole: 'principal',
+      schoolName: auth.schoolName,
+      category: 'grades',
+      priority: 'normal',
+      titleAr: `تم رصد درجات المحصلة (${semester === 'الفصل الدراسي الأول' ? 'ف1' : 'ف2'})`,
+      titleEn: `Continuous assessment grades saved`,
+      bodyAr: `قام المعلم ${auth.name} بتحديث درجات ${updatedCount} طالب في ${subjectId} — ${grade}.`,
+      bodyEn: `${auth.name} updated grades for ${updatedCount} students in ${subjectId} — ${grade}.`,
+      targetTab: 'control-review',
+    });
     persistDatabaseSync();
     const activeYear = getActiveSchoolYearLabel(auth.schoolName);
     res.json({
@@ -6613,6 +7115,73 @@ async function createServer() {
     };
     attendanceLogs = [entry, ...attendanceLogs];
     attendance[seatNumber] = present;
+    if (status === 'غائب') {
+      pushNotification({
+        targetRole: 'principal',
+        schoolName: auth.schoolName,
+        category: 'attendance',
+        priority: 'urgent',
+        titleAr: `تسجيل غياب غير مبرر للطالب (${seatNumber})`,
+        titleEn: `Unexcused absence recorded (${seatNumber})`,
+        bodyAr: `سجّل ${auth.name} حالة غياب اليوم ${entry.date}.`,
+        bodyEn: `${auth.name} recorded an absence on ${entry.date}.`,
+        targetTab: 'attendance',
+        entityId: entry.id,
+      });
+      pushNotification({
+        targetRole: 'parent',
+        schoolName: auth.schoolName,
+        targetSeatNumbers: [seatNumber],
+        category: 'attendance',
+        priority: 'urgent',
+        titleAr: `تنبيه غياب للطالب (${seatNumber})`,
+        titleEn: `Absence alert for student (${seatNumber})`,
+        bodyAr: `تم تسجيل الطالب غائباً اليوم ${entry.date}. يرجى التواصل مع المدرسة عند وجود عذر.`,
+        bodyEn: `Student was marked absent on ${entry.date}. Please contact the school if excused.`,
+        targetTab: 'attendance',
+        entityId: entry.id,
+      });
+      pushNotification({
+        targetRole: 'student',
+        schoolName: auth.schoolName,
+        targetSeatNumbers: [seatNumber],
+        category: 'attendance',
+        priority: 'urgent',
+        titleAr: `تم تسجيل غياب اليوم ${entry.date}`,
+        titleEn: `Absence recorded on ${entry.date}`,
+        bodyAr: `سُجّلت حالة غيابك في كشف الحضور اليومي. يرجى تقديم العذر للإدارة إن وجد.`,
+        bodyEn: `You were marked absent today (${entry.date}).`,
+        targetTab: 'attendance',
+        entityId: entry.id,
+      });
+    } else if (status === 'حاضر' || status === 'متأخر') {
+      pushNotification({
+        targetRole: 'parent',
+        schoolName: auth.schoolName,
+        targetSeatNumbers: [seatNumber],
+        category: 'attendance',
+        priority: status === 'متأخر' ? 'priority' : 'normal',
+        titleAr: status === 'حاضر' ? `تم تسجيل حضور ${targetStudent.name}` : `تنبيه تأخر ${targetStudent.name}`,
+        titleEn: status === 'حاضر' ? `Check-in recorded for ${targetStudent.name}` : `Late arrival for ${targetStudent.name}`,
+        bodyAr: `وصل الطالب إلى المدرسة الساعة ${arrivalTime} بتاريخ ${entry.date}.`,
+        bodyEn: `Student arrived at ${arrivalTime} on ${entry.date}.`,
+        targetTab: 'attendance',
+        entityId: entry.id,
+      });
+      pushNotification({
+        targetRole: 'student',
+        schoolName: auth.schoolName,
+        targetSeatNumbers: [seatNumber],
+        category: 'attendance',
+        priority: status === 'متأخر' ? 'priority' : 'normal',
+        titleAr: status === 'حاضر' ? `تم تسجيل حضورك اليوم بنجاح` : `تنبيه تأخر عن الطابور الصباحي`,
+        titleEn: status === 'حاضر' ? `Your check-in was recorded` : `Late arrival recorded`,
+        bodyAr: `وقت الوصول: ${arrivalTime} بتاريخ ${entry.date}.`,
+        bodyEn: `Arrival time: ${arrivalTime} on ${entry.date}.`,
+        targetTab: 'attendance',
+        entityId: entry.id,
+      });
+    }
     persistDatabaseSync();
     res.json({
       entry,
@@ -7090,12 +7659,44 @@ async function createServer() {
       }
       const status = req.body?.status as VirtualClassStatus | undefined;
       if (status === 'live' || status === 'scheduled' || status === 'ended') {
+        const wasLive = target.status === 'live';
         target.status = status;
         if (status === 'live' && !target.startedAt) {
           target.startedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
         }
         if (status === 'ended') {
           target.endedAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
+        }
+        if (status === 'live' && !wasLive) {
+          const gradeStudents = students
+            .filter((s) => s.schoolName === schoolName && s.grade === target.grade)
+            .map((s) => s.seatNumber);
+          pushNotification({
+            targetRole: 'student',
+            schoolName,
+            targetSeatNumbers: gradeStudents.length > 0 ? gradeStudents : undefined,
+            category: 'system',
+            priority: 'priority',
+            titleAr: `بدأت حصة مباشرة الآن: ${target.title}`,
+            titleEn: `Live class started: ${target.title}`,
+            bodyAr: `تم بدء البث المباشر للصف ${target.grade}. اضغط للانضمام الآن.`,
+            bodyEn: `Live class started for ${target.grade}.`,
+            targetTab: 'virtual-classes',
+            entityId: target.id,
+          });
+          pushNotification({
+            targetRole: 'parent',
+            schoolName,
+            targetSeatNumbers: gradeStudents.length > 0 ? gradeStudents : undefined,
+            category: 'system',
+            priority: 'normal',
+            titleAr: `بدأت حصة مباشرة: ${target.title}`,
+            titleEn: `Live class started: ${target.title}`,
+            bodyAr: `تم بدء البث المباشر للصف ${target.grade}.`,
+            bodyEn: `Live class started for ${target.grade}.`,
+            targetTab: 'notices',
+            entityId: target.id,
+          });
         }
       }
       const activeYear = getActiveSchoolYearLabel(schoolName);
@@ -7628,6 +8229,32 @@ async function createServer() {
         detail: `سند #${voucherNumber} — الطالب ${st.name} (${st.seatNumber}) — ${amountSar} ر.ي`,
         severity: 'info',
       });
+      pushNotification({
+        targetRole: 'parent',
+        schoolName,
+        targetSeatNumbers: [st.seatNumber],
+        category: 'finance',
+        priority: 'normal',
+        titleAr: `تم إصدار سند قبض #${voucherNumber}`,
+        titleEn: `Payment receipt #${voucherNumber} issued`,
+        bodyAr: `استُلم مبلغ ${amountSar.toLocaleString('en-US')} ر.ي للطالب ${st.name}. المتبقي: ${studentSummaryAfter.remainingSar.toLocaleString('en-US')} ر.ي.`,
+        bodyEn: `Received ${amountSar.toLocaleString('en-US')} YER for ${st.name}.`,
+        targetTab: 'finance',
+        entityId: payment.id,
+      });
+      pushNotification({
+        targetRole: 'student',
+        schoolName,
+        targetSeatNumbers: [st.seatNumber],
+        category: 'finance',
+        priority: 'normal',
+        titleAr: `تم إصدار سند قبض #${voucherNumber}`,
+        titleEn: `Payment receipt #${voucherNumber} issued`,
+        bodyAr: `تم قيد سداد مبلغ ${amountSar.toLocaleString('en-US')} ر.ي في ملفك المالي.`,
+        bodyEn: `Payment of ${amountSar.toLocaleString('en-US')} YER recorded.`,
+        targetTab: 'finance',
+        entityId: payment.id,
+      });
       persistDatabaseSync();
 
       const activeYearLabel = getActiveSchoolYearLabel(schoolName);
@@ -7707,6 +8334,32 @@ async function createServer() {
                 }
               : p
           );
+          pushNotification({
+            targetRole: 'parent',
+            schoolName,
+            targetSeatNumbers: [stObj.seatNumber],
+            category: 'finance',
+            priority: 'normal',
+            titleAr: `تم اعتماد سند قبض #${assignedVoucher || ''}`,
+            titleEn: `Tuition receipt approved`,
+            bodyAr: `تم اعتماد دفعة بمبلغ ${target.amountSar.toLocaleString('en-US')} ر.ي للطالب ${stObj.name}.`,
+            bodyEn: `Approved payment of ${target.amountSar.toLocaleString('en-US')} YER for ${stObj.name}.`,
+            targetTab: 'finance',
+            entityId: target.id,
+          });
+          pushNotification({
+            targetRole: 'student',
+            schoolName,
+            targetSeatNumbers: [stObj.seatNumber],
+            category: 'finance',
+            priority: 'normal',
+            titleAr: `تم اعتماد سند قبض #${assignedVoucher || ''}`,
+            titleEn: `Tuition receipt approved`,
+            bodyAr: `تم اعتماد دفعة الرسوم بمبلغ ${target.amountSar.toLocaleString('en-US')} ر.ي.`,
+            bodyEn: `Tuition payment of ${target.amountSar.toLocaleString('en-US')} YER approved.`,
+            targetTab: 'finance',
+            entityId: target.id,
+          });
         }
       }
       persistDatabaseSync();
@@ -8281,6 +8934,17 @@ async function createServer() {
         createdAt: new Date().toISOString(),
       };
       appUpgradeRequests.unshift(created);
+      pushNotification({
+        targetRole: 'owner',
+        category: 'subscription',
+        priority: 'priority',
+        titleAr: `طلب ترقية باقة من مدرسة ${schoolObj.name}`,
+        titleEn: `Plan upgrade request: ${schoolObj.name}`,
+        bodyAr: `الباقة الحالية: ${schoolObj.plan} · مقدم الطلب: ${created.requestedBy}`,
+        bodyEn: `Current plan: ${schoolObj.plan} · By: ${created.requestedBy}`,
+        targetTab: 'schools',
+        entityId: created.id,
+      });
       addSecurityAudit({
         scope: 'platform',
         actorIdentifier: req.auth!.email,
@@ -8487,6 +9151,18 @@ async function createServer() {
         createdAt: new Date().toISOString(),
       };
       studentTransferRequests.unshift(created);
+      pushNotification({
+        targetRole: 'principal',
+        schoolName: studentObj.schoolName,
+        category: 'transfer',
+        priority: 'priority',
+        titleAr: `طلب نقل وإخلاء طرف: ${studentObj.name}`,
+        titleEn: `Transfer & clearance request: ${studentObj.name}`,
+        bodyAr: `إلى: ${created.targetSchoolName} · الرصيد المتبقي: ${created.unpaidBalanceYer.toLocaleString('en-US')} ر.ي`,
+        bodyEn: `To: ${created.targetSchoolName} · Balance: ${created.unpaidBalanceYer.toLocaleString('en-US')} YER`,
+        targetTab: 'transfers',
+        entityId: created.id,
+      });
       persistDatabaseSync();
       res.status(201).json({ request: created });
     }
@@ -9989,6 +10665,28 @@ async function createServer() {
             actorName: req.auth!.name,
           });
         });
+        pushNotification({
+          targetRole: 'student',
+          schoolName,
+          category: 'grades',
+          priority: 'priority',
+          titleAr: `تم اعتماد ونشر النتائج الرسمية — ${schoolName}`,
+          titleEn: `Official results published — ${schoolName}`,
+          bodyAr: `يمكنك الآن الاطلاع على نتيجتك وتفاصيل المواد لـ ${semToLock} (${yearToLock}).`,
+          bodyEn: `Your official results for ${yearToLock} are now available.`,
+          targetTab: 'results',
+        });
+        pushNotification({
+          targetRole: 'parent',
+          schoolName,
+          category: 'grades',
+          priority: 'priority',
+          titleAr: `إشعار نشر النتائج — ${schoolName}`,
+          titleEn: `Results published — ${schoolName}`,
+          bodyAr: `أُعلنت رسمياً نتائج ${semToLock} للعام الدراسي ${yearToLock}.`,
+          bodyEn: `Official results for ${yearToLock} have been published.`,
+          targetTab: 'results',
+        });
         addSecurityAudit({
           scope: 'school',
           schoolName,
@@ -10537,6 +11235,28 @@ async function createServer() {
             isLocked: true,
             actorName: req.auth!.name,
           });
+        });
+        pushNotification({
+          targetRole: 'student',
+          schoolName,
+          category: 'grades',
+          priority: 'priority',
+          titleAr: `تم اعتماد ونشر النتائج الرسمية — ${schoolName}`,
+          titleEn: `Official results published — ${schoolName}`,
+          bodyAr: `يمكنك الآن الاطلاع على نتيجتك وتفاصيل المواد لـ ${semToLock} (${yearToLock}).`,
+          bodyEn: `Your official results for ${yearToLock} are now available.`,
+          targetTab: 'results',
+        });
+        pushNotification({
+          targetRole: 'parent',
+          schoolName,
+          category: 'grades',
+          priority: 'priority',
+          titleAr: `إشعار نشر النتائج — ${schoolName}`,
+          titleEn: `Results published — ${schoolName}`,
+          bodyAr: `أُعلنت رسمياً نتائج ${semToLock} للعام الدراسي ${yearToLock}.`,
+          bodyEn: `Official results for ${yearToLock} have been published.`,
+          targetTab: 'results',
         });
       }
 
@@ -12841,6 +13561,17 @@ async function createServer() {
           createdByUserId: req.auth!.uid,
           createdAt: Date.now(),
         });
+        pushNotification({
+          targetRole: 'owner',
+          category: 'apk_build',
+          priority: 'priority',
+          titleAr: `طلب بناء تطبيق أندرويد (APK) — ${targetSchool?.name || schoolName}`,
+          titleEn: `APK build requested — ${targetSchool?.name || schoolName}`,
+          bodyAr: `بدأ تجهيز تطبيق المدرسة برقم العملية #${runId}.`,
+          bodyEn: `APK build started (Run #${runId}).`,
+          targetTab: 'schools',
+          entityId: runId,
+        });
         const mapped = mapGithubRunStatus(matchedRun.status, matchedRun.conclusion);
         res.json({
           ok: true,
@@ -12913,6 +13644,31 @@ async function createServer() {
           html_url?: string;
         };
         const mapped = mapGithubRunStatus(runJson.status, runJson.conclusion);
+        if (mapped.state === 'completed' || mapped.state === 'failed') {
+          const alreadyNotified = platformNotifications.some(
+            (n) => n.category === 'apk_build' && n.entityId === `${runId}-${mapped.state}`
+          );
+          if (!alreadyNotified) {
+            pushNotification({
+              targetRole: 'owner',
+              category: 'apk_build',
+              priority: mapped.state === 'failed' ? 'urgent' : 'priority',
+              titleAr:
+                mapped.state === 'completed'
+                  ? `اكتمل بناء تطبيق المدرسة (APK) ✓`
+                  : `فشل بناء تطبيق المدرسة (APK)`,
+              titleEn:
+                mapped.state === 'completed'
+                  ? `School APK build completed ✓`
+                  : `School APK build failed`,
+              bodyAr: `رقم التشغيل #${runId} — الحالة: ${mapped.labelAr}`,
+              bodyEn: `Workflow run #${runId} — Status: ${mapped.state}`,
+              targetTab: 'schools',
+              entityId: `${runId}-${mapped.state}`,
+            });
+            persistDatabaseSync();
+          }
+        }
 
         let artifactId: string | null = null;
         let artifactName: string | null = null;
@@ -13021,6 +13777,992 @@ async function createServer() {
     }
   );
 
+  // ────────────────────────────────────────────────────────────
+  // 1. Executive & User Notification Center API
+  // ────────────────────────────────────────────────────────────
+  function getVisibleNotificationsForAuth(auth: AuthSession, userId: string): PlatformNotificationItem[] {
+    const dynamicItems: PlatformNotificationItem[] = [];
+    // Dynamic check for owner: highlight schools near student cap / expiring notice
+    if (auth.role === 'owner') {
+      const pendingJoinCount = schoolJoinRequests.filter((r) => r.status === 'pending').length;
+      if (pendingJoinCount > 0) {
+        dynamicItems.push({
+          id: `dyn-pending-joins-${pendingJoinCount}`,
+          targetRole: 'owner',
+          category: 'registration',
+          priority: 'priority',
+          titleAr: `${pendingJoinCount} طلب تسجيل مدرسة بانتظار المراجعة`,
+          titleEn: `${pendingJoinCount} pending school registrations`,
+          bodyAr: 'اضغط للانتقال مباشرة إلى مراجعة إيصالات السداد وتفعيل المدارس.',
+          bodyEn: 'Click to review payment receipts and activate schools.',
+          targetTab: 'registrations',
+          readByUserIds: [],
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+    const stored = platformNotifications.filter((n) => {
+      if (n.targetRole !== auth.role) return false;
+      if (auth.role !== 'owner' && n.schoolName && n.schoolName !== auth.schoolName) {
+        return false;
+      }
+      if (Array.isArray(n.targetSeatNumbers) && n.targetSeatNumbers.length > 0) {
+        const mySeats =
+          auth.role === 'parent'
+            ? auth.linkedSeatNumbers || []
+            : auth.academicId
+            ? students
+                .filter(
+                  (s) =>
+                    (s.academicId === auth.academicId || s.seatNumber === auth.academicId) &&
+                    s.schoolName === auth.schoolName
+                )
+                .map((s) => s.seatNumber)
+            : [];
+        if (!n.targetSeatNumbers.some((s) => mySeats.includes(s))) return false;
+      }
+      return true;
+    });
+    return [...dynamicItems, ...stored].slice(0, 80);
+  }
+
+  app.get('/api/notifications', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const queryUserId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+    const querySeat = typeof req.query.seatNumber === 'string' ? req.query.seatNumber.trim() : '';
+    const userId = auth.email || `${auth.role}-${auth.schoolName}`;
+    // Only apply optional seat filter if it belongs to the authenticated user's own scope
+    const allowedSeats =
+      auth.role === 'parent'
+        ? auth.linkedSeatNumbers || []
+        : auth.academicId
+        ? students
+            .filter(
+              (s) =>
+                (s.academicId === auth.academicId || s.seatNumber === auth.academicId) &&
+                s.schoolName === auth.schoolName
+            )
+            .map((s) => s.seatNumber)
+        : [];
+    const items = getVisibleNotificationsForAuth(auth, userId)
+      .filter((n) => {
+        if (querySeat && allowedSeats.includes(querySeat) && Array.isArray(n.targetSeatNumbers) && n.targetSeatNumbers.length > 0) {
+          return n.targetSeatNumbers.includes(querySeat);
+        }
+        return true;
+      })
+      .map((n) => ({
+        ...n,
+        read: n.readByUserIds.includes(userId) || (queryUserId ? n.readByUserIds.includes(queryUserId) : false),
+      }));
+    const unreadCount = items.filter((n) => !n.read).length;
+    res.json({ notifications: items, unreadCount });
+  });
+
+  app.post('/api/notifications', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const allowedRoles: UserRole[] = [
+      'student',
+      'parent',
+      'teacher',
+      'supervisor',
+      'control',
+      'principal',
+      'owner',
+    ];
+    const requestedRole =
+      typeof body.targetRole === 'string' && allowedRoles.includes(body.targetRole as UserRole)
+        ? (body.targetRole as UserRole)
+        : auth.role;
+
+    const titleAr = sanitizePlainText(body.titleAr || body.title, 160);
+    const bodyAr = sanitizePlainText(body.bodyAr || body.body, 360);
+    const titleEn = sanitizePlainText(body.titleEn || titleAr, 160);
+    const bodyEn = sanitizePlainText(body.bodyEn || bodyAr, 360);
+    if (!titleAr || !bodyAr) {
+      res.status(400).json({ error: 'عنوان الإشعار ونصه مطلوبان.' });
+      return;
+    }
+
+    // Enforce strict server-side authorization scoping
+    let finalTargetRole: UserRole = requestedRole;
+    let finalSchoolName: string | undefined =
+      auth.role === 'owner'
+        ? sanitizePlainText(body.schoolName, 160) || undefined
+        : auth.schoolName;
+    let finalSeats: string[] | undefined = Array.isArray(body.targetSeatNumbers)
+      ? body.targetSeatNumbers.map((s) => sanitizePlainText(s, 40)).filter(Boolean).slice(0, 100)
+      : undefined;
+
+    if (auth.role === 'student' || auth.role === 'parent') {
+      // Students/parents may only dispatch self-notifications (e.g., test alert)
+      const mySeats =
+        auth.role === 'parent'
+          ? auth.linkedSeatNumbers || []
+          : auth.academicId
+          ? students
+              .filter(
+                (s) =>
+                  (s.academicId === auth.academicId || s.seatNumber === auth.academicId) &&
+                  s.schoolName === auth.schoolName
+              )
+              .map((s) => s.seatNumber)
+          : [];
+      finalTargetRole = auth.role;
+      finalSchoolName = auth.schoolName;
+      finalSeats = mySeats.length > 0 ? mySeats : undefined;
+    }
+
+    const allowedCategories: NotificationCategory[] = [
+      'registration',
+      'admission',
+      'finance',
+      'subscription',
+      'apk_build',
+      'ai_lead',
+      'grades',
+      'attendance',
+      'library',
+      'article_comment',
+      'transfer',
+      'system',
+    ];
+    const category: NotificationCategory =
+      typeof body.category === 'string' && allowedCategories.includes(body.category as NotificationCategory)
+        ? (body.category as NotificationCategory)
+        : 'system';
+    const priority: NotificationPriority =
+      body.priority === 'urgent' || body.priority === 'priority' ? body.priority : 'normal';
+
+    const created = pushNotification({
+      targetRole: finalTargetRole,
+      schoolName: finalSchoolName,
+      targetSeatNumbers: finalSeats,
+      category,
+      priority,
+      titleAr,
+      titleEn,
+      bodyAr,
+      bodyEn,
+      targetTab: sanitizePlainText(body.targetTab, 60) || undefined,
+      entityId: sanitizePlainText(body.entityId, 80) || undefined,
+    });
+
+    res.status(201).json({ ok: true, notification: created });
+  });
+
+  app.patch('/api/notifications/:id/read', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const userId = auth.email || `${auth.role}-${auth.schoolName}`;
+    const id = req.params.id;
+    const item = platformNotifications.find((n) => n.id === id);
+    if (item && !item.readByUserIds.includes(userId)) {
+      item.readByUserIds.push(userId);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/notifications/read-all', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const userId = auth.email || `${auth.role}-${auth.schoolName}`;
+    for (const n of platformNotifications) {
+      const sameRole = n.targetRole === auth.role;
+      const sameSchool = auth.role === 'owner' || !n.schoolName || n.schoolName === auth.schoolName;
+      if (sameRole && sameSchool && !n.readByUserIds.includes(userId)) {
+        n.readByUserIds.push(userId);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/notifications/clear-read', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const userId = auth.email || `${auth.role}-${auth.schoolName}`;
+    platformNotifications = platformNotifications.filter((n) => {
+      const sameRole = n.targetRole === auth.role;
+      const sameSchool = auth.role === 'owner' || !n.schoolName || n.schoolName === auth.schoolName;
+      if (sameRole && sameSchool && n.readByUserIds.includes(userId)) {
+        return false;
+      }
+      return true;
+    });
+    res.json({ ok: true });
+  });
+
+  // ────────────────────────────────────────────────────────────
+  // 1b. Web Push VAPID & Capacitor Background Push Endpoints
+  // ────────────────────────────────────────────────────────────
+  app.get('/api/notifications/vapid-public-key', (_req, res) => {
+    res.json({ publicKey: vapidKeys.publicKey || '' });
+  });
+
+  app.post('/api/notifications/subscribe', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const platform = body.platform === 'capacitor' ? 'capacitor' : 'web';
+    const userId = auth.uid || auth.email || `${auth.role}-${auth.schoolName}`;
+    const seatNumbers =
+      Array.isArray(auth.linkedSeatNumbers) && auth.linkedSeatNumbers.length > 0
+        ? auth.linkedSeatNumbers
+        : auth.academicId
+          ? students
+              .filter((s) => s.academicId === auth.academicId)
+              .map((s) => s.seatNumber)
+          : undefined;
+    const now = new Date().toISOString();
+
+    if (platform === 'capacitor') {
+      const fcmToken = sanitizePlainText(body.fcmToken, 512);
+      if (!fcmToken || fcmToken.length < 10) {
+        res.status(400).json({ error: 'رمز إشعارات الجهاز غير صالح.' });
+        return;
+      }
+      const existing = pushSubscriptions.find((s) => s.platform === 'capacitor' && s.fcmToken === fcmToken);
+      if (existing) {
+        existing.userId = userId;
+        existing.role = auth.role;
+        existing.schoolName = auth.schoolName;
+        existing.seatNumbers = seatNumbers;
+        existing.updatedAt = now;
+      } else {
+        pushSubscriptions.push({
+          id: `psub-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+          userId,
+          role: auth.role,
+          schoolName: auth.schoolName,
+          seatNumbers,
+          platform: 'capacitor',
+          fcmToken,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      res.status(201).json({ ok: true, platform: 'capacitor' });
+      return;
+    }
+
+    const endpoint = body.endpoint;
+    const keys = body.keys as { p256dh?: unknown; auth?: unknown } | undefined;
+    if (
+      !isAllowedWebPushEndpoint(endpoint) ||
+      !keys ||
+      typeof keys.p256dh !== 'string' ||
+      typeof keys.auth !== 'string' ||
+      keys.p256dh.length < 10 ||
+      keys.auth.length < 8
+    ) {
+      res.status(400).json({ error: 'بيانات اشتراك الإشعارات الفورية غير مكتملة.' });
+      return;
+    }
+
+    const cleanEndpoint = endpoint.trim();
+    const existing = pushSubscriptions.find((s) => s.platform === 'web' && s.endpoint === cleanEndpoint);
+    if (existing) {
+      existing.userId = userId;
+      existing.role = auth.role;
+      existing.schoolName = auth.schoolName;
+      existing.seatNumbers = seatNumbers;
+      existing.keys = { p256dh: keys.p256dh.trim(), auth: keys.auth.trim() };
+      existing.updatedAt = now;
+    } else {
+      pushSubscriptions.push({
+        id: `psub-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+        userId,
+        role: auth.role,
+        schoolName: auth.schoolName,
+        seatNumbers,
+        platform: 'web',
+        endpoint: cleanEndpoint,
+        keys: { p256dh: keys.p256dh.trim(), auth: keys.auth.trim() },
+        userAgent: sanitizePlainText(req.headers['user-agent'], 200),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    res.status(201).json({ ok: true, platform: 'web' });
+  });
+
+  app.post(
+    '/api/notifications/send-push',
+    requireAuth,
+    requireRole('owner', 'principal', 'teacher', 'control'),
+    async (req: AuthenticatedRequest, res) => {
+      const auth = req.auth!;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const title = sanitizePlainText(body.title, 160);
+      const message = sanitizePlainText(body.body, 360);
+      if (!title || !message) {
+        res.status(400).json({ error: 'عنوان الإشعار ونصه مطلوبان.' });
+        return;
+      }
+
+      const targetRole =
+        body.targetRole === 'student' ||
+        body.targetRole === 'parent' ||
+        body.targetRole === 'teacher' ||
+        body.targetRole === 'principal'
+          ? (body.targetRole as UserRole)
+          : undefined;
+      const targetSchool =
+        auth.role === 'owner'
+          ? sanitizePlainText(body.schoolName, 160) || undefined
+          : auth.schoolName;
+      const targetSeatNumbers = Array.isArray(body.seatNumbers)
+        ? body.seatNumbers.map((v) => sanitizePlainText(v, 40)).filter(Boolean)
+        : undefined;
+      const url = sanitizePushTargetUrl(body.url);
+
+      const result = await dispatchPushToTargets({
+        targetRole,
+        schoolName: targetSchool,
+        targetSeatNumbers,
+        title,
+        body: message,
+        url,
+        tag: sanitizePlainText(body.tag || 'najah-manual', 80),
+      });
+
+      res.json({ ok: true, ...result });
+    }
+  );
+
+  // ────────────────────────────────────────────────────────────
+  // 2. Tamper-Proof Encrypted Verification Link Endpoints
+  // ────────────────────────────────────────────────────────────
+  app.post('/api/security/sign-link', requireAuth, (req: AuthenticatedRequest, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const type = sanitizePlainText(body.type, 32);
+    const ref = sanitizePlainText(body.ref, 120);
+    if (!type || !ref) {
+      res.status(400).json({ error: 'بيانات الرابط غير مكتملة.' });
+      return;
+    }
+    const token = encryptServerUrlToken({
+      type,
+      ref,
+      schoolName: req.auth!.schoolName || '',
+      issuedBy: req.auth!.role,
+    });
+    res.json({ ok: true, token });
+  });
+
+  app.get('/api/security/verify-link', publicLookupRateLimiter, (req, res) => {
+    const token = typeof req.query.v === 'string' ? req.query.v : '';
+    const decoded = token ? decryptServerUrlToken(token) : null;
+    if (!decoded) {
+      res.status(400).json({ ok: false, error: 'رابط التحقق غير صالح أو تم التلاعب به.' });
+      return;
+    }
+    res.json({ ok: true, data: decoded });
+  });
+
+  // ────────────────────────────────────────────────────────────
+  // 3. AI Academic Performance Insights (Gemini 2.5 Flash)
+  // ────────────────────────────────────────────────────────────
+  app.post(
+    '/api/ai/analyze-grades',
+    aiChatRateLimiter,
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      void (async () => {
+        const auth = req.auth!;
+        if (auth.role !== 'principal' && auth.role !== 'control') {
+          res.status(403).json({ error: 'غير مصرح لك بتشغيل التحليل الأكاديمي الذكي.' });
+          return;
+        }
+        const body = (req.body || {}) as Record<string, unknown>;
+        const gradeFilter = sanitizePlainText(body.grade || 'all', 80) || 'all';
+        const activeYear = sanitizePlainText(
+          body.academicYear || getActiveSchoolYearLabel(auth.schoolName),
+          40
+        );
+
+        const schoolStudents = students.filter(
+          (s) =>
+            s.schoolName === auth.schoolName &&
+            (!activeYear || s.academicYear === activeYear) &&
+            (gradeFilter === 'all' || s.grade === gradeFilter)
+        );
+
+        const subjectBuckets = new Map<
+          string,
+          { evaluated: number; passed: number; failed: number; totalPctSum: number }
+        >();
+        const atRiskStudents: AiAtRiskStudent[] = [];
+        let overallPassedCount = 0;
+
+        for (const st of schoolStudents) {
+          if (!Array.isArray(st.subjects) || st.subjects.length === 0) continue;
+          const evalRes = evaluateStudentWithRank(st, schoolStudents, platformSettings);
+          if (evalRes.overallPassed) overallPassedCount += 1;
+          const failedNames: string[] = [];
+          for (const sub of evalRes.subjects) {
+            const name = sub.name || sub.id;
+            const prev = subjectBuckets.get(name) || {
+              evaluated: 0,
+              passed: 0,
+              failed: 0,
+              totalPctSum: 0,
+            };
+            prev.evaluated += 1;
+            if (sub.passed) prev.passed += 1;
+            else {
+              prev.failed += 1;
+              failedNames.push(name);
+            }
+            prev.totalPctSum += Math.round((sub.yearTotal / 100) * 100);
+            subjectBuckets.set(name, prev);
+          }
+          if (
+            !evalRes.overallPassed ||
+            evalRes.percentage < 60 ||
+            st.attendanceRate < 80
+          ) {
+            const reasons: string[] = [];
+            if (failedNames.length > 0) reasons.push(`تعثر في ${failedNames.length} مادة`);
+            if (evalRes.percentage < 60) reasons.push(`نسبة منخفضة (${evalRes.percentage.toFixed(1)}%)`);
+            if (st.attendanceRate < 80) reasons.push(`حضور منخفض (${st.attendanceRate}%)`);
+            atRiskStudents.push({
+              seatNumber: st.seatNumber,
+              name: st.name,
+              grade: st.grade,
+              percentage: Number(evalRes.percentage.toFixed(1)),
+              failedSubjects: failedNames,
+              attendanceRate: st.attendanceRate,
+              guardianPhone: st.guardian?.phone,
+              riskReason: reasons.join(' · '),
+            });
+          }
+        }
+
+        const subjectMetrics: AiSubjectPassMetric[] = Array.from(subjectBuckets.entries())
+          .map(([subject, b]) => ({
+            subject,
+            studentsEvaluated: b.evaluated,
+            passedCount: b.passed,
+            failedCount: b.failed,
+            passRate: b.evaluated > 0 ? Math.round((b.passed / b.evaluated) * 100) : 0,
+            avgScore: b.evaluated > 0 ? Math.round(b.totalPctSum / b.evaluated) : 0,
+          }))
+          .sort((a, b) => a.passRate - b.passRate);
+
+        const weakSubjects = subjectMetrics
+          .filter((m) => m.passRate < 75)
+          .slice(0, 5)
+          .map((m) => m.subject);
+
+        const evaluatedTotal = schoolStudents.filter((s) => s.subjects.length > 0).length;
+        const overallPassRate =
+          evaluatedTotal > 0 ? Math.round((overallPassedCount / evaluatedTotal) * 100) : 0;
+
+        if (evaluatedTotal === 0) {
+          res.status(400).json({ error: 'لا توجد درجات مرصودة لتحليلها ضمن النطاق المحدد.' });
+          return;
+        }
+
+        const aiClient = getGeminiClient();
+        if (!aiClient) {
+          res.status(503).json({
+            error: 'خدمة التحليل بالذكاء الاصطناعي غير مهيأة حالياً على الخادم.',
+          });
+          return;
+        }
+
+        const compactPayload = {
+          schoolName: auth.schoolName,
+          gradeFilter,
+          academicYear: activeYear,
+          totalEvaluated: evaluatedTotal,
+          overallPassRate,
+          subjectMetrics,
+          atRiskCount: atRiskStudents.length,
+          topAtRisk: atRiskStudents.slice(0, 8).map((r) => ({
+            name: r.name,
+            grade: r.grade,
+            percentage: r.percentage,
+            failedSubjects: r.failedSubjects,
+            attendanceRate: r.attendanceRate,
+          })),
+        };
+
+        try {
+          const interaction = await aiClient.interactions.create({
+            model: 'gemini-2.5-flash',
+            store: false,
+            system_instruction:
+              'You are an expert Yemeni school academic advisor. Analyze the provided anonymized subject pass rates and at-risk student counts. Return strictly valid JSON with keys: executiveSummaryAr (string), executiveSummaryEn (string), recommendationsAr (array of 3-5 concise actionable Arabic strings), recommendationsEn (array of 3-5 concise actionable English strings). No markdown fences.',
+            input: JSON.stringify(compactPayload),
+            response_format: {
+              type: 'json_object',
+              schema: {
+                type: 'object',
+                properties: {
+                  executiveSummaryAr: { type: 'string' },
+                  executiveSummaryEn: { type: 'string' },
+                  recommendationsAr: { type: 'array', items: { type: 'string' } },
+                  recommendationsEn: { type: 'array', items: { type: 'string' } },
+                },
+                required: [
+                  'executiveSummaryAr',
+                  'executiveSummaryEn',
+                  'recommendationsAr',
+                  'recommendationsEn',
+                ],
+              },
+            },
+          });
+          const rawText = (interaction.output_text || '').trim();
+          const parsedAi = JSON.parse(rawText) as {
+            executiveSummaryAr?: string;
+            executiveSummaryEn?: string;
+            recommendationsAr?: string[];
+            recommendationsEn?: string[];
+          };
+
+          const result: AiGradeAnalysisResult = {
+            generatedAt: new Date().toISOString(),
+            model: 'gemini-2.5-flash',
+            gradeFilter,
+            totalStudents: evaluatedTotal,
+            overallPassRate,
+            subjectMetrics,
+            weakSubjects,
+            atRiskStudents: atRiskStudents
+              .sort((a, b) => a.percentage - b.percentage)
+              .slice(0, 20),
+            executiveSummaryAr: sanitizePlainText(parsedAi.executiveSummaryAr, 1000),
+            executiveSummaryEn: sanitizePlainText(parsedAi.executiveSummaryEn, 1000),
+            recommendationsAr: Array.isArray(parsedAi.recommendationsAr)
+              ? parsedAi.recommendationsAr.map((r) => sanitizePlainText(r, 300)).filter(Boolean).slice(0, 6)
+              : [],
+            recommendationsEn: Array.isArray(parsedAi.recommendationsEn)
+              ? parsedAi.recommendationsEn.map((r) => sanitizePlainText(r, 300)).filter(Boolean).slice(0, 6)
+              : [],
+          };
+          res.json({ analysis: result });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Gemini request failed';
+          console.error('[AI analyze-grades error]:', msg);
+          res.status(502).json({
+            error: `تعذر إكمال التحليل بالذكاء الاصطناعي: ${msg}`,
+          });
+        }
+      })();
+    }
+  );
+
+  // ────────────────────────────────────────────────────────────
+  // 4. Digital Library & Yemeni Ministerial Exam Models API
+  // ────────────────────────────────────────────────────────────
+  app.get('/api/library', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const grade = typeof req.query.grade === 'string' ? req.query.grade.trim() : '';
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    const resourceType = typeof req.query.type === 'string' ? req.query.type.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+    const items = digitalLibraryItems.filter((item) => {
+      if (item.scope === 'school' && auth.role !== 'owner' && item.schoolName !== auth.schoolName) {
+        return false;
+      }
+      if (grade && grade !== 'all' && item.grade !== grade) return false;
+      if (subject && subject !== 'all' && item.subject !== subject) return false;
+      if (resourceType && resourceType !== 'all' && item.resourceType !== resourceType) return false;
+      if (q) {
+        const hay = `${item.title} ${item.description} ${item.subject} ${item.grade}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    res.json({ items });
+  });
+
+  app.post('/api/library', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    if (!['owner', 'principal', 'teacher'].includes(auth.role)) {
+      res.status(403).json({ error: 'صلاحية رفع الملفات متاحة للمعلم والمدير ومالك المنصة فقط.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = sanitizePlainText(body.title, 180);
+    const description = sanitizePlainText(body.description, 600);
+    const grade = sanitizePlainText(body.grade, 80);
+    const subject = sanitizePlainText(body.subject, 80);
+    const fileUrl = sanitizeHttpUrl(body.fileUrl);
+    const rawType = typeof body.resourceType === 'string' ? body.resourceType : 'pdf_summary';
+    const validTypes: LibraryResourceType[] = [
+      'pdf_summary',
+      'worksheet',
+      'ministerial_exam',
+      'reference_book',
+    ];
+    const resourceType: LibraryResourceType = validTypes.includes(rawType as LibraryResourceType)
+      ? (rawType as LibraryResourceType)
+      : 'pdf_summary';
+
+    if (!title || !grade || !subject || !fileUrl) {
+      res.status(400).json({ error: 'يرجى إدخال العنوان، الصف، المادة، ورابط ملف HTTP/HTTPS صالح.' });
+      return;
+    }
+
+    const item: DigitalLibraryItem = {
+      id: `lib-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      scope: auth.role === 'owner' ? 'platform' : 'school',
+      schoolName: auth.role === 'owner' ? undefined : auth.schoolName,
+      title,
+      description,
+      resourceType,
+      grade,
+      subject,
+      academicYear:
+        sanitizePlainText(body.academicYear, 32) ||
+        getActiveSchoolYearLabel(auth.schoolName || ''),
+      fileUrl,
+      fileName: sanitizePlainText(body.fileName, 140) || undefined,
+      fileSizeLabel: sanitizePlainText(body.fileSizeLabel, 32) || undefined,
+      downloadCount: 0,
+      uploadedBy: auth.name,
+      uploadedByRole: auth.role,
+      createdAt: new Date().toISOString(),
+    };
+    digitalLibraryItems.unshift(item);
+
+    if (item.scope === 'school' && item.schoolName) {
+      pushNotification({
+        targetRole: 'student',
+        schoolName: item.schoolName,
+        category: 'library',
+        priority: 'normal',
+        titleAr: `ملف جديد في المكتبة الرقمية: ${item.title}`,
+        titleEn: `New Digital Library resource: ${item.title}`,
+        bodyAr: `${item.subject} — ${item.grade}`,
+        bodyEn: `${item.subject} — ${item.grade}`,
+        targetTab: 'library',
+        entityId: item.id,
+      });
+    }
+    res.status(201).json({ item });
+  });
+
+  app.delete('/api/library/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const idx = digitalLibraryItems.findIndex((i) => i.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'الملف غير موجود.' });
+      return;
+    }
+    const target = digitalLibraryItems[idx];
+    const canDelete =
+      auth.role === 'owner' ||
+      (auth.role === 'principal' && target.scope === 'school' && target.schoolName === auth.schoolName) ||
+      (auth.role === 'teacher' &&
+        target.scope === 'school' &&
+        target.schoolName === auth.schoolName &&
+        target.uploadedBy === auth.name);
+    if (!canDelete) {
+      res.status(403).json({ error: 'لا تملك صلاحية حذف هذا الملف.' });
+      return;
+    }
+    digitalLibraryItems.splice(idx, 1);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/library/:id/download', requireAuth, (req: AuthenticatedRequest, res) => {
+    const item = digitalLibraryItems.find((i) => i.id === req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'الملف غير موجود.' });
+      return;
+    }
+    item.downloadCount += 1;
+    res.json({ ok: true, downloadCount: item.downloadCount, fileUrl: item.fileUrl });
+  });
+
+  // ────────────────────────────────────────────────────────────
+  // 5. Interactive Educational Articles & Blog API
+  // ────────────────────────────────────────────────────────────
+  app.get('/api/public/articles', publicLookupRateLimiter, (_req, res) => {
+    const items = articles
+      .filter((a) => a.scope === 'platform' && a.published)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    res.json({ articles: items });
+  });
+
+  app.get('/api/public/school-site/:slug/articles', publicLookupRateLimiter, (req, res) => {
+    const schoolObj = findSchoolBySlug(req.params.slug);
+    if (!schoolObj) {
+      res.status(404).json({ error: 'المدرسة غير موجودة.' });
+      return;
+    }
+    const items = sortArticlesForDisplay(
+      articles.filter((a) => a.scope === 'school' && a.schoolName === schoolObj.name && a.published)
+    );
+    res.json({ articles: items });
+  });
+
+  app.get('/api/owner/articles', requireAuth, requireRole('owner'), (_req, res) => {
+    res.json({ articles: sortArticlesForDisplay(articles.filter((a) => a.scope === 'platform')) });
+  });
+
+  app.post('/api/owner/articles', requireAuth, requireRole('owner'), (req: AuthenticatedRequest, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = sanitizePlainText(body.title, 200);
+    const summary = sanitizePlainText(body.summary, 400);
+    const content = sanitizePlainText(body.content, 8000);
+    if (!title || !content) {
+      res.status(400).json({ error: 'عنوان المقال والمحتوى مطلوبان.' });
+      return;
+    }
+    const post: ArticlePost = {
+      id: `art-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      scope: 'platform',
+      title,
+      summary: summary || content.slice(0, 140),
+      content,
+      category: sanitizePlainText(body.category, 60) || 'أخبار تعليمية',
+      coverImageUrl: sanitizeSafeImageInput(body.coverImageUrl) || undefined,
+      authorName: req.auth!.name || 'مالك المنصة',
+      authorRole: 'owner',
+      commentsEnabled: body.commentsEnabled !== false,
+      published: body.published !== false,
+      pinned: body.pinned === true,
+      displayOrder:
+        typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)
+          ? Math.max(1, Math.round(body.displayOrder))
+          : undefined,
+      likesCount: 0,
+      likedByIds: [],
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+    articles.unshift(post);
+    res.status(201).json({ article: post });
+  });
+
+  app.patch('/api/owner/articles/:id', requireAuth, requireRole('owner'), (req, res) => {
+    const target = articles.find((a) => a.id === req.params.id && a.scope === 'platform');
+    if (!target) {
+      res.status(404).json({ error: 'المقال غير موجود.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (typeof body.commentsEnabled === 'boolean') target.commentsEnabled = body.commentsEnabled;
+    if (typeof body.published === 'boolean') target.published = body.published;
+    if (typeof body.pinned === 'boolean') target.pinned = body.pinned;
+    if (typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)) {
+      target.displayOrder = Math.max(1, Math.round(body.displayOrder));
+    }
+    if (typeof body.title === 'string' && body.title.trim()) target.title = sanitizePlainText(body.title, 200);
+    if (typeof body.summary === 'string') target.summary = sanitizePlainText(body.summary, 400);
+    if (typeof body.content === 'string' && body.content.trim()) target.content = sanitizePlainText(body.content, 8000);
+    target.updatedAt = new Date().toISOString();
+    res.json({ article: target });
+  });
+
+  app.delete('/api/owner/articles/:id', requireAuth, requireRole('owner'), (req, res) => {
+    articles = articles.filter((a) => !(a.id === req.params.id && a.scope === 'platform'));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/principal/articles', requireAuth, requireRole('principal'), (req: AuthenticatedRequest, res) => {
+    res.json({
+      articles: sortArticlesForDisplay(
+        articles.filter((a) => a.scope === 'school' && a.schoolName === req.auth!.schoolName)
+      ),
+    });
+  });
+
+  app.post('/api/principal/articles', requireAuth, requireRole('principal'), (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const title = sanitizePlainText(body.title, 200);
+    const summary = sanitizePlainText(body.summary, 400);
+    const content = sanitizePlainText(body.content, 8000);
+    if (!title || !content) {
+      res.status(400).json({ error: 'عنوان المقال والمحتوى مطلوبان.' });
+      return;
+    }
+    const schoolObj = schools.find((s) => s.name === auth.schoolName);
+    const post: ArticlePost = {
+      id: `art-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      scope: 'school',
+      schoolName: auth.schoolName,
+      schoolSlug: schoolObj?.subdomain || buildSchoolSlug(auth.schoolName),
+      title,
+      summary: summary || content.slice(0, 140),
+      content,
+      category: sanitizePlainText(body.category, 60) || 'أخبار المدرسة',
+      coverImageUrl: sanitizeSafeImageInput(body.coverImageUrl) || undefined,
+      authorName: auth.name || 'إدارة المدرسة',
+      authorRole: 'principal',
+      commentsEnabled: body.commentsEnabled !== false,
+      published: body.published !== false,
+      pinned: body.pinned === true,
+      displayOrder:
+        typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)
+          ? Math.max(1, Math.round(body.displayOrder))
+          : undefined,
+      likesCount: 0,
+      likedByIds: [],
+      comments: [],
+      createdAt: new Date().toISOString(),
+    };
+    articles.unshift(post);
+    if (post.published) {
+      pushNotification({
+        targetRole: 'parent',
+        schoolName: auth.schoolName,
+        category: 'system',
+        priority: 'normal',
+        titleAr: `خبر جديد من ${auth.schoolName}`,
+        titleEn: `New article from ${auth.schoolName}`,
+        bodyAr: post.title,
+        bodyEn: post.title,
+        targetTab: 'notices',
+        entityId: post.id,
+      });
+      pushNotification({
+        targetRole: 'student',
+        schoolName: auth.schoolName,
+        category: 'system',
+        priority: 'normal',
+        titleAr: `مقال جديد في بوابة ${auth.schoolName}`,
+        titleEn: `New school article`,
+        bodyAr: post.title,
+        bodyEn: post.title,
+        targetTab: 'home',
+        entityId: post.id,
+      });
+    }
+    res.status(201).json({ article: post });
+  });
+
+  app.patch('/api/principal/articles/:id', requireAuth, requireRole('principal'), (req: AuthenticatedRequest, res) => {
+    const target = articles.find(
+      (a) => a.id === req.params.id && a.scope === 'school' && a.schoolName === req.auth!.schoolName
+    );
+    if (!target) {
+      res.status(404).json({ error: 'المقال غير موجود.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (typeof body.commentsEnabled === 'boolean') target.commentsEnabled = body.commentsEnabled;
+    if (typeof body.published === 'boolean') target.published = body.published;
+    if (typeof body.pinned === 'boolean') target.pinned = body.pinned;
+    if (typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)) {
+      target.displayOrder = Math.max(1, Math.round(body.displayOrder));
+    }
+    if (typeof body.title === 'string' && body.title.trim()) target.title = sanitizePlainText(body.title, 200);
+    if (typeof body.summary === 'string') target.summary = sanitizePlainText(body.summary, 400);
+    if (typeof body.content === 'string' && body.content.trim()) target.content = sanitizePlainText(body.content, 8000);
+    target.updatedAt = new Date().toISOString();
+    res.json({ article: target });
+  });
+
+  app.delete('/api/principal/articles/:id', requireAuth, requireRole('principal'), (req: AuthenticatedRequest, res) => {
+    articles = articles.filter(
+      (a) => !(a.id === req.params.id && a.scope === 'school' && a.schoolName === req.auth!.schoolName)
+    );
+    res.json({ ok: true });
+  });
+
+  app.post('/api/articles/:id/like', publicLookupRateLimiter, (req, res) => {
+    const target = articles.find((a) => a.id === req.params.id && a.published);
+    if (!target) {
+      res.status(404).json({ error: 'المقال غير موجود.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const actorId = sanitizePlainText(body.actorId || req.ip || 'visitor', 80) || 'visitor';
+    if (target.likedByIds.includes(actorId)) {
+      target.likedByIds = target.likedByIds.filter((id) => id !== actorId);
+      target.likesCount = Math.max(0, target.likesCount - 1);
+    } else {
+      target.likedByIds.push(actorId);
+      target.likesCount += 1;
+    }
+    res.json({
+      ok: true,
+      likesCount: target.likesCount,
+      liked: target.likedByIds.includes(actorId),
+    });
+  });
+
+  app.post('/api/articles/:id/comments', publicLookupRateLimiter, (req, res) => {
+    const target = articles.find((a) => a.id === req.params.id && a.published);
+    if (!target) {
+      res.status(404).json({ error: 'المقال غير موجود.' });
+      return;
+    }
+    if (!target.commentsEnabled) {
+      res.status(403).json({ error: 'التعليقات موقوفة على هذا المقال حالياً.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const authorName = sanitizePlainText(body.authorName, 80);
+    const content = sanitizePlainText(body.content, 600);
+    const rawRole = sanitizePlainText(body.authorRole || 'visitor', 30);
+    if (!authorName || !content) {
+      res.status(400).json({ error: 'يرجى كتابة الاسم ونص التعليق.' });
+      return;
+    }
+    const roleMap: Record<string, { ar: string; en: string }> = {
+      owner: { ar: 'مالك المنصة', en: 'Owner' },
+      principal: { ar: 'مدير مدرسة', en: 'Principal' },
+      teacher: { ar: 'معلم', en: 'Teacher' },
+      student: { ar: 'طالب', en: 'Student' },
+      parent: { ar: 'ولي أمر', en: 'Parent' },
+      visitor: { ar: 'زائر', en: 'Visitor' },
+    };
+    const roleLabels = roleMap[rawRole] || roleMap.visitor;
+    const comment: ArticleComment = {
+      id: `cmt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      articleId: target.id,
+      authorName,
+      authorRole: rawRole,
+      authorRoleLabelAr: roleLabels.ar,
+      authorRoleLabelEn: roleLabels.en,
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    target.comments.push(comment);
+    if (target.comments.length > 200) {
+      target.comments = target.comments.slice(-200);
+    }
+
+    pushNotification({
+      targetRole: target.scope === 'platform' ? 'owner' : 'principal',
+      schoolName: target.schoolName,
+      category: 'article_comment',
+      priority: 'normal',
+      titleAr: `تعليق جديد على مقال: ${target.title.slice(0, 45)}`,
+      titleEn: `New comment on: ${target.title.slice(0, 45)}`,
+      bodyAr: `${authorName} (${roleLabels.ar}): ${content.slice(0, 90)}`,
+      bodyEn: `${authorName} (${roleLabels.en}): ${content.slice(0, 90)}`,
+      targetTab: target.scope === 'platform' ? 'blog' : 'site-builder',
+      entityId: target.id,
+    });
+    res.status(201).json({ comment, article: target });
+  });
+
+  app.delete('/api/articles/:id/comments/:commentId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const auth = req.auth!;
+    const target = articles.find((a) => a.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'المقال غير موجود.' });
+      return;
+    }
+    const allowed =
+      (auth.role === 'owner' && target.scope === 'platform') ||
+      (auth.role === 'principal' && target.scope === 'school' && target.schoolName === auth.schoolName);
+    if (!allowed) {
+      res.status(403).json({ error: 'غير مصرح لك بحذف هذا التعليق.' });
+      return;
+    }
+    target.comments = target.comments.filter((c) => c.id !== req.params.commentId);
+    res.json({ ok: true, article: target });
+  });
+
   // API 404 fallback
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'نقطة النهاية غير موجودة.' });
@@ -13029,8 +14771,20 @@ async function createServer() {
   // Vite dev middleware or static production serving
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
@@ -13038,6 +14792,7 @@ async function createServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         hmr: process.env.DISABLE_HMR !== 'true' ? undefined : false,
         watch: process.env.DISABLE_HMR === 'true' ? null : {},
       },

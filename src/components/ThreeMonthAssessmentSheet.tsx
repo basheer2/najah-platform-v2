@@ -23,6 +23,7 @@ import {
   validateThreeMonthGridEntry,
 } from '../utils/assessmentCalc';
 import { emitSaveFeedback } from '../utils/feedbackBus';
+import { isProbablyNetworkError, queueOfflineAction } from '../utils/offlineSync';
 import { computeAutoAttendanceBehaviorScore } from '../utils/schoolOperationsV2';
 
 type FieldColKey = 'm1Exam' | 'm1Hw' | 'm2Exam' | 'm2Hw' | 'm3Exam' | 'm3Hw';
@@ -341,31 +342,31 @@ export const ThreeMonthAssessmentSheet: React.FC<ThreeMonthAssessmentSheetProps>
     });
 
     setSaving(true);
-    try {
-      const payload =
-        saveEndpoint === '/api/teacher/assessment/bulk'
-          ? {
-              academicYear,
-              semester,
-              grade,
+    const payload =
+      saveEndpoint === '/api/teacher/assessment/bulk'
+        ? {
+            academicYear,
+            semester,
+            grade,
+            subjectId: selectedSubjectId,
+            updates: prepared.map((p) => ({
+              seatNumber: p.seatNumber,
+              breakdown: p.breakdown,
+            })),
+          }
+        : {
+            academicYear,
+            semester,
+            grade,
+            updates: prepared.map((p) => ({
+              seatNumber: p.seatNumber,
               subjectId: selectedSubjectId,
-              updates: prepared.map((p) => ({
-                seatNumber: p.seatNumber,
-                breakdown: p.breakdown,
-              })),
-            }
-          : {
-              academicYear,
-              semester,
-              grade,
-              updates: prepared.map((p) => ({
-                seatNumber: p.seatNumber,
-                subjectId: selectedSubjectId,
-                coursework: p.netOutOf20,
-                assessmentBreakdown: p.breakdown,
-              })),
-            };
+              coursework: p.netOutOf20,
+              assessmentBreakdown: p.breakdown,
+            })),
+          };
 
+    try {
       const res = await apiFetch<{
         updatedCount: number;
         students: StudentRecord[];
@@ -394,7 +395,21 @@ export const ThreeMonthAssessmentSheet: React.FC<ThreeMonthAssessmentSheetProps>
         `تم حفظ واعتماد محصلة مادة ${subjectName} لعدد ${prepared.length} طالب بنجاح.`
       );
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (isProbablyNetworkError(err)) {
+        await queueOfflineAction({
+          type: 'assessment_bulk',
+          endpoint: saveEndpoint,
+          method: 'POST',
+          payload: payload as Record<string, unknown>,
+        });
+        emitSaveFeedback(
+          'success',
+          'وضع عدم الاتصال: تم حفظ التعديلات محلياً وستتم مزامنتها تلقائياً عند عودة الإنترنت.'
+        );
+        onNotice(
+          'وضع عدم الاتصال: تم حفظ درجات المحصلة محلياً وسيتم إرسالها للخادم فور عودة الاتصال.'
+        );
+      } else if (err instanceof ApiError) {
         if (err.status === 401 && onAuthError) {
           onAuthError(err.status, err.message);
         } else {
