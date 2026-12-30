@@ -4,6 +4,7 @@ import { useLocale } from '../contexts/LocaleContext';
 import {
   buildNotificationScopeKey,
   checkEffectiveNotificationPermission,
+  dispatchUnifiedNotification,
   enableBackgroundPushNotifications,
   getNotificationPermissionState,
   initCapacitorPushBridge,
@@ -41,9 +42,15 @@ export const PushPermissionBanner: React.FC<PushPermissionBannerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
+  const seatNumbersKey = (seatNumbers || []).filter(Boolean).sort().join(',');
+  const stableSeats = useMemo(
+    () => (seatNumbersKey ? seatNumbersKey.split(',') : []),
+    [seatNumbersKey]
+  );
+
   const scopeKey = useMemo(
-    () => buildNotificationScopeKey({ role, userId: userId || parentId || seatNumbers?.[0], schoolName }),
-    [role, userId, parentId, seatNumbers, schoolName]
+    () => buildNotificationScopeKey({ role, userId: userId || parentId || stableSeats[0], schoolName }),
+    [role, userId, parentId, stableSeats, schoolName]
   );
 
   useEffect(() => {
@@ -142,39 +149,40 @@ export const PushPermissionBanner: React.FC<PushPermissionBannerProps> = ({
   const handleTestNotification = async () => {
     setErrorMsg(null);
     const titleAr = 'إشعار تجريبي — منصة نجاح 🔔';
-    const bodyAr = 'ممتاز! تصلك الإشعارات بنجاح في شريط الجرس وعلى شاشة الهاتف مع الصوت.';
+    const bodyAr = 'ممتاز! تصلك الإشعارات بنجاح في شريط الجرس، وكإشعار منبثق، وعلى شاشة الهاتف مع الصوت.';
     const titleEn = 'Test Alert — Najah Platform';
-    const bodyEn = 'Great! Notifications appear in your bell feed and on your device with sound.';
+    const bodyEn = 'Great! Notifications appear in your bell feed, as a heads-up popup, and on your device with sound.';
+    const testId = `local-test-${Date.now()}`;
 
-    // 1. Always push into visible NotificationBell feed & unified najah_notifications_store
-    pushLocalFeedNotification(scopeKey, {
-      id: `local-test-${Date.now()}`,
-      targetRole: role,
-      schoolName,
-      targetSeatNumbers: seatNumbers,
-      titleAr,
-      titleEn,
-      bodyAr,
-      bodyEn,
-      category: 'system',
-      priority: 'priority',
-      read: false,
-      createdAt: new Date().toISOString(),
-      isLocalTest: true,
-    });
-
-    // 2. Fire real Android LocalNotifications / Web lock-screen alert + sound chime
+    // 1. Immediately play chime + show floating WhatsApp-style heads-up popup + Android/SW alert
     const shown = await triggerTestNotificationWithSound({
+      id: testId,
       title: isEn ? titleEn : titleAr,
       body: isEn ? bodyEn : bodyAr,
       url: `/?role=${role}`,
     });
+
+    // 2. Persist a single notification into unified najah_notifications_store + POST /api/notifications
+    void dispatchUnifiedNotification(token, {
+      targetRole: role,
+      schoolName,
+      targetSeatNumbers: stableSeats.length > 0 ? stableSeats : undefined,
+      category: 'system',
+      priority: 'priority',
+      titleAr,
+      titleEn,
+      bodyAr,
+      bodyEn,
+    }).then((saved) => {
+      pushLocalFeedNotification(scopeKey, saved);
+    });
+
     setTestSent(true);
     if (!shown && permission !== 'granted') {
       setErrorMsg(
         isEn
-          ? 'Test alert added to your bell! Tap "Enable Instant Phone Notifications" for lock-screen alerts.'
-          : 'تم إرسال الإشعار لجرس التنبيهات وصدر الصوت! اضغط "تفعيل إشعارات الهاتف الفورية 🔔" ليظهر أيضاً على شاشة القفل.'
+          ? 'Popup alert & sound fired! Tap "Enable Instant Phone Notifications" to also receive lock-screen alerts when the app is closed.'
+          : 'ظهر الإشعار المنبثق وصدر الصوت! اضغط "تفعيل إشعارات الهاتف الفورية 🔔" ليصلك أيضاً على شاشة القفل والتطبيق مغلق.'
       );
     }
     window.setTimeout(() => setTestSent(false), 4000);

@@ -25,6 +25,7 @@ import {
   NOTIFICATIONS_UPDATED_EVENT,
   scheduleAndroidLocalNotification,
   SHARED_NOTIFICATIONS_STORAGE_KEY,
+  showNotificationPopup,
   upsertSharedNotifications,
   type StoredLocalNotification,
 } from '../utils/pushNotifications';
@@ -155,12 +156,22 @@ export const AdminNotificationBell: React.FC<AdminNotificationBellProps> = ({
       const brandNew = unreadItems.filter((n) => !seenIds.has(n.id));
       if (brandNew.length > 0) {
         if (hydratedRef.current) {
-          playNotificationChime(brandNew.some((n) => n.priority === 'urgent'));
           const newest = brandNew[0];
+          const title = isEn ? newest.titleEn : newest.titleAr;
+          const body = isEn ? newest.bodyEn : newest.bodyAr;
+          playNotificationChime(brandNew.some((n) => n.priority === 'urgent'));
+          showNotificationPopup({
+            id: newest.id,
+            title,
+            body,
+            priority: newest.priority,
+            targetTab: newest.targetTab,
+            onOpen: newest.targetTab && onNavigateTab ? () => onNavigateTab(newest.targetTab!) : undefined,
+          });
           void scheduleAndroidLocalNotification({
             id: newest.id,
-            title: isEn ? newest.titleEn : newest.titleAr,
-            body: isEn ? newest.bodyEn : newest.bodyAr,
+            title,
+            body,
             targetTab: newest.targetTab,
             priority: newest.priority,
             url: `/?role=${role || 'principal'}${newest.targetTab ? `&tab=${encodeURIComponent(newest.targetTab)}` : ''}`,

@@ -41,7 +41,7 @@ jobs:
 
       - name: Install Capacitor CLI, Android & Notifications
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications --no-save --legacy-peer-deps
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/local-notifications @capacitor/push-notifications --no-save --legacy-peer-deps
 
       - name: Configure White-Label School App
         env:
@@ -81,6 +81,12 @@ jobs:
                 url: targetUrl,
                 cleartext: true,
                 androidScheme: "https"
+              },
+              plugins: {
+                LocalNotifications: {
+                  iconColor: color,
+                  sound: "default"
+                }
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
@@ -95,10 +101,29 @@ jobs:
 
       - name: Add Camera, Microphone & Notification Permissions
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "android.permission.POST_NOTIFICATIONS" "$MANIFEST"; then
-            sed -i 's/<uses-permission android:name="android.permission.INTERNET" \/>/<uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" \/>\n    <uses-permission android:name="android.permission.VIBRATE" \/>/' "$MANIFEST"
-          fi
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            if (!fs.existsSync(manifestPath)) process.exit(0);
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            const perms = [
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.VIBRATE",
+              "android.permission.WAKE_LOCK",
+              "android.permission.RECEIVE_BOOT_COMPLETED"
+            ];
+            const toInsert = perms
+              .filter((p) => !xml.includes(p))
+              .map((p) => `    <uses-permission android:name="${p}" />`)
+              .join("\n");
+            if (toInsert) {
+              xml = xml.replace("</manifest>", `${toInsert}\n</manifest>`);
+              fs.writeFileSync(manifestPath, xml);
+            }
+          '
 
       - name: Build School Debug APK
         run: |

@@ -4,6 +4,7 @@ import { ResultsPortal } from './components/ResultsPortal';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { SoundToggle } from './components/SoundToggle';
 import { ToastCenter } from './components/ToastCenter';
+import { NotificationPopupToast } from './components/NotificationPopupToast';
 import { useLocale } from './contexts/LocaleContext';
 import type { AuthSession, ScreenView, UserRole } from './types';
 import { setGlobalSoundEnabled } from './utils/soundEffects';
@@ -590,6 +591,7 @@ export default function App() {
           )}
         </Suspense>
       </div>
+      <NotificationPopupToast />
       <ToastCenter />
     </div>
   );

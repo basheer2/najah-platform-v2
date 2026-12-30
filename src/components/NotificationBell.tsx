@@ -14,6 +14,7 @@ import {
   saveStoredFeedNotifications,
   scheduleAndroidLocalNotification,
   SHARED_NOTIFICATIONS_STORAGE_KEY,
+  showNotificationPopup,
   upsertSharedNotifications,
   type StoredLocalNotification,
 } from '../utils/pushNotifications';
@@ -43,9 +44,14 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 }) => {
   const { isEn, dir, t } = useLocale();
   const [open, setOpen] = useState(false);
+  const seatNumbersKey = (seatNumbers || []).filter(Boolean).sort().join(',');
+  const stableSeats = useMemo(
+    () => (seatNumbersKey ? seatNumbersKey.split(',') : []),
+    [seatNumbersKey]
+  );
   const scopeKey = useMemo(
-    () => buildNotificationScopeKey({ role, userId: userId || parentId || seatNumbers?.[0], schoolName }),
-    [role, userId, parentId, seatNumbers, schoolName]
+    () => buildNotificationScopeKey({ role, userId: userId || parentId || stableSeats[0], schoolName }),
+    [role, userId, parentId, stableSeats, schoolName]
   );
 
   const [items, setItems] = useState<ServerNotificationView[]>(() =>
@@ -60,20 +66,20 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const fromShared = getScopedNotificationsFromSharedStore({
       role,
       schoolName,
-      seatNumbers,
+      seatNumbers: stableSeats,
       userId,
     });
     return [...fromScope, ...fromShared]
       .filter((item, idx, arr) => item?.id && arr.findIndex((x) => x.id === item.id) === idx)
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
       .slice(0, 60) as unknown as ServerNotificationView[];
-  }, [scopeKey, role, schoolName, seatNumbers, userId]);
+  }, [scopeKey, role, schoolName, stableSeats, userId]);
 
   // Sync localStorage updates triggered by tests, other roles, or other tabs
   useEffect(() => {
     setItems(mergeLocalFeed());
     const onLocalUpdate = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ scopeKey?: string }>).detail;
+      const detail = (ev as CustomEvent<{ scopeKey?: string; item?: StoredLocalNotification }>).detail;
       if (!detail?.scopeKey || detail.scopeKey === scopeKey) {
         const next = mergeLocalFeed();
         const nextUnread = next.filter((n) => !n.read).length;
@@ -89,13 +95,23 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         const next = mergeLocalFeed();
         const nextUnread = next.filter((n) => !n.read).length;
         if (hydratedRef.current && nextUnread > prevUnreadRef.current) {
-          playNotificationChime(next.some((n) => !n.read && n.priority === 'urgent'));
           const newest = next.find((n) => !n.read);
+          playNotificationChime(next.some((n) => !n.read && n.priority === 'urgent'));
           if (newest) {
+            const title = isEn ? newest.titleEn : newest.titleAr;
+            const body = isEn ? newest.bodyEn : newest.bodyAr;
+            showNotificationPopup({
+              id: newest.id,
+              title,
+              body,
+              priority: newest.priority,
+              targetTab: newest.targetTab,
+              onOpen: newest.targetTab && onNavigateTab ? () => onNavigateTab(newest.targetTab!) : undefined,
+            });
             void scheduleAndroidLocalNotification({
               id: newest.id,
-              title: isEn ? newest.titleEn : newest.titleAr,
-              body: isEn ? newest.bodyEn : newest.bodyAr,
+              title,
+              body,
               targetTab: newest.targetTab,
               priority: newest.priority,
               url: `/?role=${role || 'student'}${newest.targetTab ? `&tab=${encodeURIComponent(newest.targetTab)}` : ''}`,
@@ -112,7 +128,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onLocalUpdate);
       window.removeEventListener('storage', onStorage);
     };
-  }, [scopeKey, mergeLocalFeed, isEn, role]);
+  }, [scopeKey, mergeLocalFeed, isEn, role, onNavigateTab]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -120,9 +136,6 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       const qs = new URLSearchParams();
       if (userId) qs.set('userId', userId);
       if (parentId) qs.set('parentId', parentId);
-      if (seatNumbers && seatNumbers.length > 0) {
-        qs.set('seatNumber', seatNumbers[0]);
-      }
       const query = qs.toString();
       const res = await apiFetch<{ notifications: ServerNotificationView[] }>(
         `/api/notifications${query ? `?${query}` : ''}`,
@@ -154,14 +167,23 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       const brandNew = unreadItems.filter((n) => !seenIds.has(n.id));
 
       if (brandNew.length > 0) {
-        const shouldNotifyDevice = hydratedRef.current || unreadItems.length > 0;
-        if (shouldNotifyDevice && hydratedRef.current) {
-          playNotificationChime(brandNew.some((n) => n.priority === 'urgent'));
+        if (hydratedRef.current) {
           const newest = brandNew[0];
+          const title = isEn ? newest.titleEn : newest.titleAr;
+          const body = isEn ? newest.bodyEn : newest.bodyAr;
+          playNotificationChime(brandNew.some((n) => n.priority === 'urgent'));
+          showNotificationPopup({
+            id: newest.id,
+            title,
+            body,
+            priority: newest.priority,
+            targetTab: newest.targetTab,
+            onOpen: newest.targetTab && onNavigateTab ? () => onNavigateTab(newest.targetTab!) : undefined,
+          });
           void scheduleAndroidLocalNotification({
             id: newest.id,
-            title: isEn ? newest.titleEn : newest.titleAr,
-            body: isEn ? newest.bodyEn : newest.bodyAr,
+            title,
+            body,
             targetTab: newest.targetTab,
             priority: newest.priority,
             url: `/?role=${role || 'student'}${newest.targetTab ? `&tab=${encodeURIComponent(newest.targetTab)}` : ''}`,
@@ -183,7 +205,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     } catch {
       // Keep showing cached localStorage feed offline
     }
-  }, [token, userId, parentId, seatNumbers, scopeKey, isEn, role, mergeLocalFeed]);
+  }, [token, userId, parentId, scopeKey, isEn, role, mergeLocalFeed, onNavigateTab]);
 
   useEffect(() => {
     void load();
@@ -213,6 +235,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const updated = items.map((n) => ({ ...n, read: true }));
     setItems(updated);
     saveStoredFeedNotifications(scopeKey, updated as unknown as StoredLocalNotification[]);
+    upsertSharedNotifications(updated as unknown as StoredLocalNotification[]);
     prevUnreadRef.current = 0;
     await apiFetch('/api/notifications/read-all', { method: 'POST' }, token, { silent: true }).catch(
       () => undefined
@@ -281,11 +304,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                           x.id === n.id ? { ...x, read: true } : x
                         );
                         setItems(updated);
+                        prevUnreadRef.current = updated.filter((x) => !x.read).length;
                         saveStoredFeedNotifications(
                           scopeKey,
                           updated as unknown as StoredLocalNotification[]
                         );
-                        if (!n.id.startsWith('local-test-')) {
+                        upsertSharedNotifications([
+                          { ...n, read: true } as unknown as StoredLocalNotification,
+                        ]);
+                        if (!n.id.startsWith('local-test-') && !n.id.startsWith('notif-local-')) {
                           void apiFetch(
                             `/api/notifications/${encodeURIComponent(n.id)}/read`,
                             { method: 'PATCH' },

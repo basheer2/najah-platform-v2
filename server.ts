@@ -657,7 +657,7 @@ let staffPayrollAdjustments: StaffPayrollAdjustment[] = [];
 let staffSalaryVouchers: StaffSalaryVoucher[] = [];
 let appUpgradeRequests: AppUpgradeRequest[] = [];
 let studentTransferRequests: StudentTransferRequest[] = [];
-let platformNotifications: PlatformNotificationItem[] = [
+const INITIAL_SEED_NOTIFICATIONS: PlatformNotificationItem[] = [
   {
     id: 'notif-seed-owner-1',
     targetRole: 'owner',
@@ -671,7 +671,97 @@ let platformNotifications: PlatformNotificationItem[] = [
     readByUserIds: [],
     createdAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
   },
+  {
+    id: 'notif-seed-principal-1',
+    targetRole: 'principal',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    category: 'system',
+    priority: 'priority',
+    titleAr: 'تم تفعيل نظام الإشعارات الفورية للمدرسة',
+    titleEn: 'Instant School Notifications Enabled',
+    bodyAr: 'ستصلك تنبيهات الغياب، طلبات الالتحاق، إيصالات السداد، وطلبات النقل مباشرة مع الصوت.',
+    bodyEn: 'Absence alerts, admissions, tuition receipts, and transfer requests now arrive instantly with sound.',
+    targetTab: 'admissions',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 25).toISOString(),
+  },
+  {
+    id: 'notif-seed-student-204815',
+    targetRole: 'student',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    targetSeatNumbers: ['204815'],
+    category: 'grades',
+    priority: 'priority',
+    titleAr: 'أهلاً بك يا يوسف! تم نشر نتائج الاختبار الشهري',
+    titleEn: 'Welcome Youssef! Monthly assessment results published',
+    bodyAr: 'تم تحديث كشف درجاتك لمادة الفيزياء والرياضيات — اضغط لعرض التفاصيل.',
+    bodyEn: 'Your Physics and Math monthly scores have been updated.',
+    targetTab: 'grades',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
+  },
+  {
+    id: 'notif-seed-student-204902',
+    targetRole: 'student',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    targetSeatNumbers: ['204902'],
+    category: 'grades',
+    priority: 'priority',
+    titleAr: 'أهلاً بكِ يا سارة! تم نشر نتائجك الشهرية',
+    titleEn: 'Welcome Sara! Monthly results published',
+    bodyAr: 'أحسنتِ! تم تحديث درجاتك في جميع المواد ويمكنكِ الاطلاع عليها الآن.',
+    bodyEn: 'Great work! Your updated scores are now available.',
+    targetTab: 'grades',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
+  },
+  {
+    id: 'notif-seed-parent-mansour-1',
+    targetRole: 'parent',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    targetSeatNumbers: ['204815'],
+    category: 'attendance',
+    priority: 'priority',
+    titleAr: 'تم تسجيل حضور يوسف المنصور اليوم بنجاح',
+    titleEn: 'Check-in recorded for Youssef Al-Mansour',
+    bodyAr: 'وصل الطالب إلى المدرسة في الموعد المحدد (07:18 صباحاً).',
+    bodyEn: 'Student arrived on time at 07:18 AM.',
+    targetTab: 'attendance',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
+  },
+  {
+    id: 'notif-seed-parent-mansour-2',
+    targetRole: 'parent',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    targetSeatNumbers: ['201101'],
+    category: 'grades',
+    priority: 'normal',
+    titleAr: 'إشادة بانتظام الطالبة يارا المنصور',
+    titleEn: 'Commendation for Yara Al-Mansour',
+    bodyAr: 'تؤدي الطالبة يارا جميع واجباتها بانتظام ومشاركة صفية مميزة.',
+    bodyEn: 'Yara consistently completes all homework and participates actively.',
+    targetTab: 'notices',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
+  },
+  {
+    id: 'notif-seed-parent-otaibi-1',
+    targetRole: 'parent',
+    schoolName: 'مدرسة النور النموذجية الثانوية',
+    targetSeatNumbers: ['204902'],
+    category: 'finance',
+    priority: 'normal',
+    titleAr: 'تم اعتماد سند قبض الرسوم للطالبة سارة العتيبي',
+    titleEn: 'Tuition receipt confirmed for Sara Al-Otaibi',
+    bodyAr: 'تم تأكيد استلام الدفعة وإضافتها إلى سجل السداد الرسمي.',
+    bodyEn: 'Payment confirmed and added to the official ledger.',
+    targetTab: 'finance',
+    readByUserIds: [],
+    createdAt: new Date(Date.now() - 1000 * 60 * 10).toISOString(),
+  },
 ];
+let platformNotifications: PlatformNotificationItem[] = structuredClone(INITIAL_SEED_NOTIFICATIONS);
 let digitalLibraryItems: DigitalLibraryItem[] = [
   {
     id: 'lib-seed-min-math-12',
@@ -1158,6 +1248,7 @@ async function initDatabase() {
     }
     if (Array.isArray(meta.platformNotifications)) {
       platformNotifications = meta.platformNotifications as PlatformNotificationItem[];
+      backfillSeedNotificationsIfMissing();
     }
     if (Array.isArray(meta.digitalLibraryItems)) {
       digitalLibraryItems = meta.digitalLibraryItems as DigitalLibraryItem[];
@@ -1641,7 +1732,26 @@ function loadDatabaseSync() {
   }
 }
 
+function backfillSeedNotificationsIfMissing(): boolean {
+  if (demoDataPurged) return false;
+  const hasStudentSeed = platformNotifications.some((n) => n.targetRole === 'student');
+  const hasParentSeed = platformNotifications.some((n) => n.targetRole === 'parent');
+  if (hasStudentSeed && hasParentSeed) return false;
+  const existingIds = new Set(platformNotifications.map((n) => n.id));
+  let added = false;
+  for (const seedItem of INITIAL_SEED_NOTIFICATIONS) {
+    if (!existingIds.has(seedItem.id)) {
+      platformNotifications.push(structuredClone(seedItem));
+      added = true;
+    }
+  }
+  return added;
+}
+
 loadDatabaseSync();
+if (backfillSeedNotificationsIfMissing()) {
+  persistDatabaseSync();
+}
 
 function addSecurityAudit(entry: Omit<SecurityAuditEntry, 'id' | 'timestamp'>) {
   const rec: SecurityAuditEntry = {
@@ -13959,6 +14069,11 @@ async function createServer() {
     const item = platformNotifications.find((n) => n.id === id);
     if (item && !item.readByUserIds.includes(userId)) {
       item.readByUserIds.push(userId);
+      try {
+        persistDatabaseSync();
+      } catch {
+        // ignore persistence error
+      }
     }
     res.json({ ok: true });
   });
@@ -13972,6 +14087,11 @@ async function createServer() {
       if (sameRole && sameSchool && !n.readByUserIds.includes(userId)) {
         n.readByUserIds.push(userId);
       }
+    }
+    try {
+      persistDatabaseSync();
+    } catch {
+      // ignore persistence error
     }
     res.json({ ok: true });
   });

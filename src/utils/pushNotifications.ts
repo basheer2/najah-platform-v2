@@ -6,7 +6,43 @@ export type PushPermissionState = 'granted' | 'denied' | 'default' | 'unsupporte
 
 export const ANDROID_ALERT_CHANNEL_ID = 'najah_alerts';
 export const NOTIFICATIONS_UPDATED_EVENT = 'najah:notifications-updated';
+export const NOTIFICATION_POPUP_EVENT = 'najah:notification-popup';
 export const SHARED_NOTIFICATIONS_STORAGE_KEY = 'najah_notifications_store';
+
+export interface NotificationPopupPayload {
+  id: string;
+  title: string;
+  body?: string;
+  priority?: 'normal' | 'priority' | 'urgent';
+  targetTab?: string;
+  onOpen?: () => void;
+}
+
+const recentPopupIds = new Set<string>();
+
+/**
+ * Triggers a visible WhatsApp-style floating heads-up banner inside the app
+ * with optional gentle vibration so alerts always pop up even in iframes,
+ * WebViews, or foreground Android APKs.
+ */
+export function showNotificationPopup(payload: NotificationPopupPayload): void {
+  if (typeof window === 'undefined') return;
+  const dedupeKey = payload.id || `${payload.title}-${payload.body}`;
+  if (recentPopupIds.has(dedupeKey)) return;
+  recentPopupIds.add(dedupeKey);
+  if (recentPopupIds.size > 100) {
+    const first = recentPopupIds.values().next().value;
+    if (first) recentPopupIds.delete(first);
+  }
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([160, 80, 160]);
+    }
+  } catch {
+    // ignore unsupported vibration API
+  }
+  window.dispatchEvent(new CustomEvent(NOTIFICATION_POPUP_EVENT, { detail: payload }));
+}
 
 export interface StoredLocalNotification {
   id: string;
@@ -530,19 +566,30 @@ export async function scheduleAndroidLocalNotification(options: {
         const req = await LocalNotifications.requestPermissions();
         if (req.display !== 'granted') return false;
       }
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            id: hashNotificationIdToInt(options.id),
-            title,
-            body,
-            channelId: ANDROID_ALERT_CHANNEL_ID,
-            sound: 'default',
-            schedule: { at: new Date(Date.now() + 250), allowWhileIdle: true },
-            extra: { url, targetTab: options.targetTab },
-          },
-        ],
-      });
+      const baseNotification = {
+        id: hashNotificationIdToInt(options.id),
+        title,
+        body,
+        channelId: ANDROID_ALERT_CHANNEL_ID,
+        sound: 'default',
+        iconColor: '#0F766E',
+        extra: { url, targetTab: options.targetTab },
+      };
+      try {
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              ...baseNotification,
+              schedule: { at: new Date(Date.now() + 150) },
+            },
+          ],
+        });
+      } catch {
+        // Immediate fallback without schedule timestamp (safe on Android 12-15 without exact alarm permission)
+        await LocalNotifications.schedule({
+          notifications: [baseNotification],
+        });
+      }
       return true;
     } catch {
       return false;
@@ -673,6 +720,7 @@ export async function enableBackgroundPushNotifications(
  * on Android Capacitor APKs or Web browsers when permitted.
  */
 export async function triggerTestNotificationWithSound(options?: {
+  id?: string;
   title?: string;
   body?: string;
   url?: string;
@@ -680,14 +728,24 @@ export async function triggerTestNotificationWithSound(options?: {
 }): Promise<boolean> {
   playNotificationChime(true);
 
+  const notifId = options?.id || `test-${Date.now()}`;
   const title = options?.title || 'تجربة إشعار منصة نجاح 🔔';
   const body =
     options?.body ||
     'ممتاز! ستصلك تنبيهات الحضور والنتائج والأقساط والأخبار المدرسية مع صوت واضح حتى والتطبيق مغلق.';
   const url = sanitizeDeepLinkUrl(options?.url || '/');
 
+  // Always show a floating heads-up banner inside the app immediately
+  showNotificationPopup({
+    id: notifId,
+    title,
+    body,
+    priority: 'priority',
+    targetTab: options?.targetTab,
+  });
+
   return scheduleAndroidLocalNotification({
-    id: `test-${Date.now()}`,
+    id: notifId,
     title,
     body,
     targetTab: options?.targetTab,
